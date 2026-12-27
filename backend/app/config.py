@@ -39,16 +39,10 @@ class Settings:
     def ai_configured(self) -> bool:
         return bool(
             self.gemini_api_key
-            and self.gemini_api_key != "your_gemini_api_key_here"
+            and self.gemini_api_key not in {"your_gemini_api_key_here", "your_real_gemini_api_key"}
         )
 
 
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
-
-
-def reload_settings() -> Settings:
-    get_settings.cache_clear()
-    load_dotenv(BASE_DIR / ".env", override=True)
-    return get_settings()

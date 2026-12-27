@@ -41,6 +41,8 @@ def init_db() -> None:
             """
             CREATE TABLE IF NOT EXISTS assessments (
                 id TEXT PRIMARY KEY,
+                session_digest TEXT,
+                revision INTEGER NOT NULL DEFAULT 0,
                 mode TEXT NOT NULL,                 -- skill | career | resume
                 target_label TEXT NOT NULL,         -- e.g. "Python", "Full Stack Developer", "Resume Verification"
                 student_name TEXT,
@@ -112,6 +114,12 @@ def init_db() -> None:
             """
         )
         # Safe migrations for pre-existing local SQLite databases
+        # Unowned legacy rows stay in the database and never appear in a new browser's history.
+        _ensure_column(conn, "assessments", "session_digest", "TEXT")
+        _ensure_column(conn, "assessments", "revision", "INTEGER NOT NULL DEFAULT 0")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_assessments_session ON assessments(session_digest, created_at DESC)"
+        )
         _ensure_column(conn, "assessments", "agent_state_json", "TEXT NOT NULL DEFAULT '{}'")
         _ensure_column(conn, "questions", "distractor_misconceptions_json", "TEXT NOT NULL DEFAULT '{}'")
 
@@ -125,6 +133,7 @@ def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition
 def _row_to_assessment(row: sqlite3.Row) -> dict[str, Any]:
     return {
         "id": row["id"],
+        "revision": row["revision"],
         "mode": row["mode"],
         "target_label": row["target_label"],
         "student_name": row["student_name"],
@@ -188,46 +197,59 @@ def _row_to_answer(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def create_assessment_record(data: dict[str, Any]) -> None:
-    with get_connection() as conn:
-        conn.execute(
-            """
-            INSERT INTO assessments (
-                id, mode, target_label, student_name, initial_difficulty,
-                current_difficulty, total_questions, timer_minutes, status,
-                skills_json, concept_blueprint_json, agent_trace_json,
-                agent_state_json, resume_filename, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                data["id"],
-                data["mode"],
-                data["target_label"],
-                data.get("student_name"),
-                data["initial_difficulty"],
-                data["current_difficulty"],
-                data["total_questions"],
-                data.get("timer_minutes"),
-                data.get("status", "in_progress"),
-                json.dumps(data["skills"]),
-                json.dumps(data["concept_blueprint"]),
-                json.dumps(data.get("agent_trace", [])),
-                json.dumps(data.get("agent_state", {})),
-                data.get("resume_filename"),
-                data.get("created_at", utc_now_iso()),
-            ),
-        )
+def create_assessment_record(conn: sqlite3.Connection, data: dict[str, Any]) -> None:
+    conn.execute(
+        """
+        INSERT INTO assessments (
+            id, session_digest, mode, target_label, student_name, initial_difficulty,
+            current_difficulty, total_questions, timer_minutes, status,
+            skills_json, concept_blueprint_json, agent_trace_json,
+            agent_state_json, resume_filename, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            data["id"],
+            data["session_digest"],
+            data["mode"],
+            data["target_label"],
+            data.get("student_name"),
+            data["initial_difficulty"],
+            data["current_difficulty"],
+            data["total_questions"],
+            data.get("timer_minutes"),
+            data.get("status", "in_progress"),
+            json.dumps(data["skills"]),
+            json.dumps(data["concept_blueprint"]),
+            json.dumps(data.get("agent_trace", [])),
+            json.dumps(data.get("agent_state", {})),
+            data.get("resume_filename"),
+            data.get("created_at", utc_now_iso()),
+        ),
+    )
 
 
-def get_assessment_record(assessment_id: str) -> dict[str, Any] | None:
+def get_assessment_record(assessment_id: str, session_digest: str) -> dict[str, Any] | None:
     with get_connection() as conn:
         row = conn.execute(
-            "SELECT * FROM assessments WHERE id = ?", (assessment_id,)
+            "SELECT * FROM assessments WHERE id = ? AND session_digest = ?", (assessment_id, session_digest)
         ).fetchone()
         return _row_to_assessment(row) if row else None
 
 
+def claim_revision(conn: sqlite3.Connection, assessment: dict[str, Any]) -> bool:
+    """Commit generated work only against the exact session snapshot that produced it."""
+    changed = conn.execute(
+        """
+        UPDATE assessments SET revision = revision + 1
+        WHERE id = ? AND status = 'in_progress' AND revision = ?
+        """,
+        (assessment["id"], assessment["revision"]),
+    )
+    return changed.rowcount == 1
+
+
 def update_assessment_state(
+    conn: sqlite3.Connection,
     assessment_id: str,
     *,
     current_difficulty: str | None = None,
@@ -264,44 +286,42 @@ def update_assessment_state(
     if not fields:
         return
     values.append(assessment_id)
-    with get_connection() as conn:
-        conn.execute(
-            f"UPDATE assessments SET {', '.join(fields)} WHERE id = ?", values
-        )
+    conn.execute(
+        f"UPDATE assessments SET {', '.join(fields)} WHERE id = ?", values
+    )
 
 
-def insert_question_record(data: dict[str, Any]) -> None:
-    with get_connection() as conn:
-        conn.execute(
-            """
-            INSERT INTO questions (
-                id, assessment_id, order_index, skill_name, concept,
-                difficulty, question_type, prompt, code_snippet, options_json,
-                correct_option_ids_json, rubric_json, explanation,
-                distractor_misconceptions_json, adaptive_reason,
-                generated_by_node, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                data["id"],
-                data["assessment_id"],
-                data["order_index"],
-                data["skill_name"],
-                data["concept"],
-                data["difficulty"],
-                data["question_type"],
-                data["prompt"],
-                data.get("code_snippet"),
-                json.dumps(data.get("options", [])),
-                json.dumps(data.get("correct_option_ids", [])),
-                json.dumps(data.get("rubric", [])),
-                data["explanation"],
-                json.dumps(data.get("distractor_misconceptions", {})),
-                data["adaptive_reason"],
-                data.get("generated_by_node", "question_generation_agent"),
-                data.get("created_at", utc_now_iso()),
-            ),
-        )
+def insert_question_record(conn: sqlite3.Connection, data: dict[str, Any]) -> None:
+    conn.execute(
+        """
+        INSERT INTO questions (
+            id, assessment_id, order_index, skill_name, concept,
+            difficulty, question_type, prompt, code_snippet, options_json,
+            correct_option_ids_json, rubric_json, explanation,
+            distractor_misconceptions_json, adaptive_reason,
+            generated_by_node, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            data["id"],
+            data["assessment_id"],
+            data["order_index"],
+            data["skill_name"],
+            data["concept"],
+            data["difficulty"],
+            data["question_type"],
+            data["prompt"],
+            data.get("code_snippet"),
+            json.dumps(data.get("options", [])),
+            json.dumps(data.get("correct_option_ids", [])),
+            json.dumps(data.get("rubric", [])),
+            data["explanation"],
+            json.dumps(data.get("distractor_misconceptions", {})),
+            data["adaptive_reason"],
+            data.get("generated_by_node", "question_generation_agent"),
+            data.get("created_at", utc_now_iso()),
+        ),
+    )
 
 
 def get_questions_for_assessment(assessment_id: str) -> list[dict[str, Any]]:
@@ -321,43 +341,42 @@ def get_question_record(question_id: str) -> dict[str, Any] | None:
         return _row_to_question(row) if row else None
 
 
-def upsert_answer_record(data: dict[str, Any]) -> None:
-    with get_connection() as conn:
-        conn.execute(
-            """
-            INSERT INTO answers (
-                question_id, assessment_id, selected_option_ids_json,
-                short_answer_text, flagged, score, is_correct,
-                evaluation_status, feedback, misconception,
-                rubric_breakdown_json, answered_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(question_id) DO UPDATE SET
-                selected_option_ids_json = excluded.selected_option_ids_json,
-                short_answer_text = excluded.short_answer_text,
-                flagged = excluded.flagged,
-                score = excluded.score,
-                is_correct = excluded.is_correct,
-                evaluation_status = excluded.evaluation_status,
-                feedback = excluded.feedback,
-                misconception = excluded.misconception,
-                rubric_breakdown_json = excluded.rubric_breakdown_json,
-                answered_at = excluded.answered_at
-            """,
-            (
-                data["question_id"],
-                data["assessment_id"],
-                json.dumps(data.get("selected_option_ids", [])),
-                data.get("short_answer_text"),
-                1 if data.get("flagged") else 0,
-                data.get("score"),
-                (1 if data["is_correct"] else 0) if data.get("is_correct") is not None else None,
-                data.get("evaluation_status", "pending"),
-                data.get("feedback"),
-                data.get("misconception"),
-                json.dumps(data["rubric_breakdown"]) if data.get("rubric_breakdown") is not None else None,
-                data.get("answered_at", utc_now_iso()),
-            ),
-        )
+def upsert_answer_record(conn: sqlite3.Connection, data: dict[str, Any]) -> None:
+    conn.execute(
+        """
+        INSERT INTO answers (
+            question_id, assessment_id, selected_option_ids_json,
+            short_answer_text, flagged, score, is_correct,
+            evaluation_status, feedback, misconception,
+            rubric_breakdown_json, answered_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(question_id) DO UPDATE SET
+            selected_option_ids_json = excluded.selected_option_ids_json,
+            short_answer_text = excluded.short_answer_text,
+            flagged = excluded.flagged,
+            score = excluded.score,
+            is_correct = excluded.is_correct,
+            evaluation_status = excluded.evaluation_status,
+            feedback = excluded.feedback,
+            misconception = excluded.misconception,
+            rubric_breakdown_json = excluded.rubric_breakdown_json,
+            answered_at = excluded.answered_at
+        """,
+        (
+            data["question_id"],
+            data["assessment_id"],
+            json.dumps(data.get("selected_option_ids", [])),
+            data.get("short_answer_text"),
+            1 if data.get("flagged") else 0,
+            data.get("score"),
+            (1 if data["is_correct"] else 0) if data.get("is_correct") is not None else None,
+            data.get("evaluation_status", "pending"),
+            data.get("feedback"),
+            data.get("misconception"),
+            json.dumps(data["rubric_breakdown"]) if data.get("rubric_breakdown") is not None else None,
+            data.get("answered_at", utc_now_iso()),
+        ),
+    )
 
 
 def get_answers_for_assessment(assessment_id: str) -> dict[str, dict[str, Any]]:
@@ -368,18 +387,17 @@ def get_answers_for_assessment(assessment_id: str) -> dict[str, dict[str, Any]]:
         return {row["question_id"]: _row_to_answer(row) for row in rows}
 
 
-def save_report_record(assessment_id: str, report: dict[str, Any]) -> None:
-    with get_connection() as conn:
-        conn.execute(
-            """
-            INSERT INTO reports (assessment_id, report_json, created_at)
-            VALUES (?, ?, ?)
-            ON CONFLICT(assessment_id) DO UPDATE SET
-                report_json = excluded.report_json,
-                created_at = excluded.created_at
-            """,
-            (assessment_id, json.dumps(report), utc_now_iso()),
-        )
+def save_report_record(conn: sqlite3.Connection, assessment_id: str, report: dict[str, Any]) -> None:
+    conn.execute(
+        """
+        INSERT INTO reports (assessment_id, report_json, created_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(assessment_id) DO UPDATE SET
+            report_json = excluded.report_json,
+            created_at = excluded.created_at
+        """,
+        (assessment_id, json.dumps(report), utc_now_iso()),
+    )
 
 
 def get_report_record(assessment_id: str) -> dict[str, Any] | None:
@@ -390,15 +408,18 @@ def get_report_record(assessment_id: str) -> dict[str, Any] | None:
         return json.loads(row["report_json"]) if row else None
 
 
-def list_assessments(limit: int = 50) -> list[dict[str, Any]]:
+def list_assessments(session_digest: str, limit: int = 50) -> list[dict[str, Any]]:
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT * FROM assessments ORDER BY created_at DESC LIMIT ?", (limit,)
+            "SELECT * FROM assessments WHERE session_digest = ? ORDER BY created_at DESC LIMIT ?",
+            (session_digest, limit),
         ).fetchall()
         return [_row_to_assessment(row) for row in rows]
 
 
-def delete_assessment_record(assessment_id: str) -> bool:
+def delete_assessment_record(assessment_id: str, session_digest: str) -> bool:
     with get_connection() as conn:
-        cur = conn.execute("DELETE FROM assessments WHERE id = ?", (assessment_id,))
+        cur = conn.execute(
+            "DELETE FROM assessments WHERE id = ? AND session_digest = ?", (assessment_id, session_digest)
+        )
         return cur.rowcount > 0

@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+import hashlib
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 
 from ..database import (
+    claim_revision,
     create_assessment_record,
     delete_assessment_record,
     get_answers_for_assessment,
     get_assessment_record,
+    get_connection,
     get_question_record,
     get_questions_for_assessment,
     get_report_record,
@@ -42,20 +45,61 @@ from ..schemas import (
     SaveAnswerResponse,
 )
 from ..services.assessment_agent import (
-    evaluate_short_answer,
+    evaluate_answer_record,
     run_adaptive_turn_agent,
     run_report_agent,
     run_session_init_agent,
 )
 from ..services.llm import AIConfigurationError
-from ..services.scoring import (
-    analyze_history_trends,
-    grade_mcq,
-    grade_multi_select,
-    step_difficulty,
-)
+from ..services.scoring import analyze_history_trends
 
 router = APIRouter(prefix="/api/assessments", tags=["assessments"])
+
+
+def _session_digest(
+    response: Response,
+    token: Annotated[str | None, Header(alias="X-SkillMate-Session")] = None,
+) -> str:
+    """A browser-held bearer token separates visitors on a shared demo server."""
+    response.headers["Cache-Control"] = "private, no-store"
+    if not token:
+        return ""
+    try:
+        parsed = uuid.UUID(token)
+        if parsed.version != 4:
+            raise ValueError
+    except ValueError:
+        raise HTTPException(400, "Invalid browser session. Refresh the page and try again.") from None
+    return hashlib.sha256(parsed.bytes).hexdigest()
+
+
+SessionDigest = Annotated[str, Depends(_session_digest)]
+
+
+def _owned_assessment(assessment_id: str, session: str) -> dict[str, Any]:
+    assessment = get_assessment_record(assessment_id, session)
+    if not assessment:
+        raise HTTPException(404, "Assessment not found in this browser.")
+    return assessment
+
+
+def _validate_answer(question: dict[str, Any], payload: SaveAnswerRequest | NextQuestionRequest) -> None:
+    selected = payload.selected_option_ids
+    if question["question_type"] == "short_answer":
+        if selected:
+            raise HTTPException(400, "This question takes a written answer.")
+        return
+    if (payload.short_answer_text or "").strip():
+        raise HTTPException(400, "Choose an option for this question.")
+    if question["question_type"] == "mcq" and len(selected) > 1:
+        raise HTTPException(400, "Choose only one option.")
+    allowed = {opt["id"] for opt in question["options"]}
+    if len(set(selected)) != len(selected) or not set(selected).issubset(allowed):
+        raise HTTPException(400, "Choose from the listed options.")
+
+
+def _stale_session() -> HTTPException:
+    return HTTPException(409, "This assessment changed in another request. Reload it to continue.")
 
 
 def _to_public_question(q: dict[str, Any]) -> PublicQuestion:
@@ -84,70 +128,6 @@ def _to_public_answer(a: dict[str, Any]) -> PublicAnswerState:
     )
 
 
-def _evaluate_answer_record(
-    question: dict[str, Any],
-    selected_option_ids: list[str],
-    short_answer_text: str | None,
-    *,
-    evaluate_text_with_ai: bool = True,
-) -> dict[str, Any]:
-    q_type = question["question_type"]
-    if q_type == "mcq":
-        if not selected_option_ids:
-            return {"score": None, "is_correct": None, "evaluation_status": "pending", "feedback": None, "misconception": None, "rubric_breakdown": None}
-        score, is_correct = grade_mcq(selected_option_ids, question["correct_option_ids"])
-        dm = question.get("distractor_misconceptions") or {}
-        misconception = None if is_correct else dm.get(selected_option_ids[0])
-        return {
-            "score": score,
-            "is_correct": is_correct,
-            "evaluation_status": "evaluated",
-            "feedback": "Correct conceptual reasoning." if is_correct else question["explanation"],
-            "misconception": misconception,
-            "rubric_breakdown": None,
-        }
-    if q_type == "multi_select":
-        if not selected_option_ids:
-            return {"score": None, "is_correct": None, "evaluation_status": "pending", "feedback": None, "misconception": None, "rubric_breakdown": None}
-        score, is_correct = grade_multi_select(selected_option_ids, question["correct_option_ids"])
-        if is_correct:
-            fb = "All correct options identified."
-            misconception = None
-        else:
-            missed = set(question["correct_option_ids"]) - set(selected_option_ids)
-            extra = set(selected_option_ids) - set(question["correct_option_ids"])
-            parts = []
-            if missed:
-                parts.append(f"missed {', '.join(sorted(missed))}")
-            if extra:
-                parts.append(f"included incorrect {', '.join(sorted(extra))}")
-            misconception = f"Partial understanding of {question['concept']} ({'; '.join(parts)})."
-            fb = f"Partial credit ({score:.0f}%): {'; '.join(parts)}. {question['explanation']}"
-        return {
-            "score": score,
-            "is_correct": is_correct,
-            "evaluation_status": "evaluated",
-            "feedback": fb,
-            "misconception": misconception,
-            "rubric_breakdown": None,
-        }
-    # short_answer
-    cleaned = (short_answer_text or "").strip()
-    if not cleaned:
-        return {"score": None, "is_correct": None, "evaluation_status": "pending", "feedback": None, "misconception": None, "rubric_breakdown": None}
-    if not evaluate_text_with_ai:
-        return {"score": None, "is_correct": None, "evaluation_status": "pending", "feedback": None, "misconception": None, "rubric_breakdown": None}
-    ai_eval = evaluate_short_answer(question, cleaned)
-    return {
-        "score": float(ai_eval.score),
-        "is_correct": ai_eval.is_correct,
-        "evaluation_status": "evaluated",
-        "feedback": ai_eval.feedback,
-        "misconception": ai_eval.misconception,
-        "rubric_breakdown": [c.model_dump() for c in ai_eval.rubric_breakdown],
-    }
-
-
 def _build_session_response(assessment: dict[str, Any]) -> AssessmentSessionResponse:
     questions = get_questions_for_assessment(assessment["id"])
     answers = get_answers_for_assessment(assessment["id"])
@@ -165,8 +145,9 @@ def _build_session_response(assessment: dict[str, Any]) -> AssessmentSessionResp
         concept_blueprint=[ConceptBlueprintItem(**c) for c in assessment["concept_blueprint"]],
         questions=[_to_public_question(q) for q in questions],
         answers={qid: _to_public_answer(ans) for qid, ans in answers.items()},
-        agent_trace=[AgentTraceItem(**t) for t in assessment["agent_trace"]],
-        agent_state=assessment.get("agent_state") or {},
+        # The decision log contains scores and misconceptions. Show it only in the final report.
+        agent_trace=[],
+        agent_state={},
         resume_filename=assessment.get("resume_filename"),
         created_at=assessment["created_at"],
         completed_at=assessment.get("completed_at"),
@@ -174,13 +155,17 @@ def _build_session_response(assessment: dict[str, Any]) -> AssessmentSessionResp
 
 
 @router.post("/start", response_model=AssessmentSessionResponse)
-def start_assessment(payload: CreateAssessmentRequest) -> AssessmentSessionResponse:
+def start_assessment(payload: CreateAssessmentRequest, session: SessionDigest) -> AssessmentSessionResponse:
     """
     Execute LangGraph Session Init Graph:
     input_understanding_agent -> assessment_planning_agent -> adaptive_assessment_agent
     -> question_generation_agent -> verify_question_quality (conditional retry loop).
     """
+    if not session:
+        raise HTTPException(400, "A browser session is required to save an assessment.")
     target = payload.target.strip()
+    if not target:
+        raise HTTPException(400, "Enter a skill or role to assess.")
     if payload.mode == "resume" and not payload.selected_skills:
         raise HTTPException(
             status_code=400,
@@ -198,12 +183,13 @@ def start_assessment(payload: CreateAssessmentRequest) -> AssessmentSessionRespo
     except AIConfigurationError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Failed to initialize AI assessment agent: {exc}") from exc
+        raise HTTPException(status_code=502, detail="The AI could not build your assessment. Please try again.") from exc
 
     assessment_id = str(uuid.uuid4())
     now = utc_now_iso()
     assessment_record = {
         "id": assessment_id,
+        "session_digest": session,
         "mode": payload.mode,
         "target_label": init_result["target_label"],
         "student_name": (payload.student_name or "").strip() or None,
@@ -219,20 +205,16 @@ def start_assessment(payload: CreateAssessmentRequest) -> AssessmentSessionRespo
         "resume_filename": payload.resume_filename,
         "created_at": now,
     }
-    create_assessment_record(assessment_record)
-
-    first_q = dict(init_result["question"])
-    first_q["assessment_id"] = assessment_id
-    insert_question_record(first_q)
-
-    refreshed = get_assessment_record(assessment_id)
-    assert refreshed is not None
-    return _build_session_response(refreshed)
+    first_q = dict(init_result["question"], assessment_id=assessment_id)
+    with get_connection() as conn:
+        create_assessment_record(conn, assessment_record)
+        insert_question_record(conn, first_q)
+    return _build_session_response(assessment_record)
 
 
 @router.get("/history", response_model=HistoryOverviewResponse)
-def get_history() -> HistoryOverviewResponse:
-    records = list_assessments(limit=60)
+def get_history(session: SessionDigest) -> HistoryOverviewResponse:
+    records = list_assessments(session, limit=60) if session else []
     completed = [r for r in records if r["status"] == "completed"]
     reports_by_id: dict[str, dict[str, Any]] = {}
     for rec in completed:
@@ -251,7 +233,7 @@ def get_history() -> HistoryOverviewResponse:
                 initial_difficulty=rec["initial_difficulty"],
                 total_questions=rec["total_questions"],
                 status=rec["status"],
-                overall_score=rec["overall_score"],
+                overall_score=rec["overall_score"] if rec["coverage_ratio"] else None,
                 coverage_ratio=rec["coverage_ratio"],
                 skills=rec["skills"],
                 strongest_concepts=rep.get("strongest_concepts", []) if rep else [],
@@ -261,10 +243,12 @@ def get_history() -> HistoryOverviewResponse:
             )
         )
 
-    scores = [r["overall_score"] for r in completed if r.get("overall_score") is not None]
+    # A timed-out session with no answers does not measure ability.
+    measured = [r for r in completed if r.get("coverage_ratio") and r.get("overall_score") is not None]
+    scores = [r["overall_score"] for r in measured]
     avg_score = round(sum(scores) / len(scores), 1) if scores else None
 
-    trends = analyze_history_trends(completed, reports_by_id)
+    trends = analyze_history_trends(measured, reports_by_id)
     return HistoryOverviewResponse(
         items=items,
         total_completed=len(completed),
@@ -276,26 +260,22 @@ def get_history() -> HistoryOverviewResponse:
 
 
 @router.get("/{assessment_id}", response_model=AssessmentSessionResponse)
-def get_assessment(assessment_id: str) -> AssessmentSessionResponse:
-    assessment = get_assessment_record(assessment_id)
-    if not assessment:
-        raise HTTPException(status_code=404, detail="Assessment not found.")
+def get_assessment(assessment_id: str, session: SessionDigest) -> AssessmentSessionResponse:
+    assessment = _owned_assessment(assessment_id, session)
     return _build_session_response(assessment)
 
 
 @router.delete("/{assessment_id}")
-def delete_assessment(assessment_id: str) -> dict[str, bool]:
-    deleted = delete_assessment_record(assessment_id)
+def delete_assessment(assessment_id: str, session: SessionDigest) -> dict[str, bool]:
+    deleted = delete_assessment_record(assessment_id, session)
     if not deleted:
         raise HTTPException(status_code=404, detail="Assessment not found.")
     return {"deleted": True}
 
 
 @router.post("/{assessment_id}/answer", response_model=SaveAnswerResponse)
-def save_answer(assessment_id: str, payload: SaveAnswerRequest) -> SaveAnswerResponse:
-    assessment = get_assessment_record(assessment_id)
-    if not assessment:
-        raise HTTPException(status_code=404, detail="Assessment not found.")
+def save_answer(assessment_id: str, payload: SaveAnswerRequest, session: SessionDigest) -> SaveAnswerResponse:
+    assessment = _owned_assessment(assessment_id, session)
     if assessment["status"] == "completed":
         raise HTTPException(status_code=400, detail="Assessment is already submitted.")
 
@@ -303,60 +283,79 @@ def save_answer(assessment_id: str, payload: SaveAnswerRequest) -> SaveAnswerRes
     if not question or question["assessment_id"] != assessment_id:
         raise HTTPException(status_code=404, detail="Question not found in this assessment.")
 
-    eval_data = _evaluate_answer_record(
-        question,
-        payload.selected_option_ids,
-        payload.short_answer_text,
-        evaluate_text_with_ai=False,
-    )
-
-    upsert_answer_record(
-        {
-            "question_id": question["id"],
+    _validate_answer(question, payload)
+    previous = get_answers_for_assessment(assessment_id).get(payload.question_id)
+    # Re-saving a flag or re-opening a question must not invalidate a paid rubric evaluation.
+    if (
+        previous
+        and previous["selected_option_ids"] == payload.selected_option_ids
+        and (previous["short_answer_text"] or "") == (payload.short_answer_text or "")
+    ):
+        if previous["flagged"] == payload.flagged:
+            return SaveAnswerResponse(saved=True, question_id=question["id"])
+        answer = {**previous, "flagged": payload.flagged}
+    else:
+        evaluation = evaluate_answer_record(
+            question, payload.selected_option_ids, payload.short_answer_text, evaluate_text_with_ai=False
+        )
+        answer = {
+            **payload.model_dump(),
             "assessment_id": assessment_id,
-            "selected_option_ids": payload.selected_option_ids,
-            "short_answer_text": payload.short_answer_text,
-            "flagged": payload.flagged,
-            **eval_data,
+            **evaluation,
             "answered_at": utc_now_iso(),
         }
-    )
 
-    hint = None
-    if eval_data["score"] is not None:
-        _, hint = step_difficulty(assessment["current_difficulty"], eval_data["score"])
+    with get_connection() as conn:
+        if not claim_revision(conn, assessment):
+            raise _stale_session()
+        upsert_answer_record(conn, answer)
+    return SaveAnswerResponse(saved=True, question_id=question["id"])
 
-    return SaveAnswerResponse(
-        saved=True,
-        question_id=question["id"],
-        evaluated_preview_score=eval_data["score"],
-        difficulty_hint=hint,
+
+def _turn_response(
+    assessment: dict[str, Any],
+    question: dict[str, Any] | None,
+    count: int,
+    action: str | None = None,
+) -> NextQuestionResponse:
+    public = _to_public_question(question) if question else None
+    return NextQuestionResponse(
+        completed_generation=public is None,
+        question=public,
+        current_difficulty=public.difficulty if public else assessment["current_difficulty"],
+        adaptive_transition=public.adaptive_reason if public else "All questions are ready for review.",
+        questions_generated=count,
+        total_questions=assessment["total_questions"],
+        adaptive_action=action,
+        agent_trace=[],
+        agent_state={},
     )
 
 
 @router.post("/{assessment_id}/next", response_model=NextQuestionResponse)
 def generate_next_question(
-    assessment_id: str, payload: NextQuestionRequest
+    assessment_id: str, payload: NextQuestionRequest, session: SessionDigest
 ) -> NextQuestionResponse:
     """
     Execute LangGraph Adaptive Turn Graph:
     answer_evaluation_agent -> (done | adaptive_assessment_agent
     -> question_generation_agent -> verify_question_quality retry loop).
     """
-    assessment = get_assessment_record(assessment_id)
-    if not assessment:
-        raise HTTPException(status_code=404, detail="Assessment not found.")
+    assessment = _owned_assessment(assessment_id, session)
     if assessment["status"] == "completed":
         raise HTTPException(status_code=400, detail="Assessment is already submitted.")
 
     questions = get_questions_for_assessment(assessment_id)
     answers = get_answers_for_assessment(assessment_id)
 
-    current_q: dict[str, Any] | None = None
-    if payload.current_question_id:
-        q = get_question_record(payload.current_question_id)
-        if q and q["assessment_id"] == assessment_id:
-            current_q = q
+    index = next((i for i, q in enumerate(questions) if q["id"] == payload.current_question_id), None)
+    if index is None:
+        raise HTTPException(404, "Question not found in this assessment.")
+    current_q = questions[index]
+    _validate_answer(current_q, payload)
+    if index + 1 < len(questions):
+        # Retry after a lost response. Reuse the exact next question without advancing twice.
+        return _turn_response(assessment, questions[index + 1], len(questions))
 
     try:
         turn_result = run_adaptive_turn_agent(
@@ -371,12 +370,17 @@ def generate_next_question(
     except AIConfigurationError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Adaptive agent turn failed: {exc}") from exc
+        raise HTTPException(502, "The AI could not prepare the next question. Please try again.") from exc
 
-    # Persist evaluated answer from answer_evaluation_agent
-    if current_q and turn_result["eval_result"] is not None:
-        upsert_answer_record(
-            {
+    # No write lock during generation. Commit the evaluation, next question and memory together.
+    next_q = turn_result["question"]
+    if next_q:
+        next_q = dict(next_q, assessment_id=assessment_id)
+    with get_connection() as conn:
+        if not claim_revision(conn, assessment):
+            raise _stale_session()
+        if turn_result["eval_result"] is not None:
+            upsert_answer_record(conn, {
                 "question_id": current_q["id"],
                 "assessment_id": assessment_id,
                 "selected_option_ids": payload.selected_option_ids,
@@ -384,62 +388,29 @@ def generate_next_question(
                 "flagged": payload.flagged,
                 **turn_result["eval_result"],
                 "answered_at": utc_now_iso(),
-            }
-        )
-
-    merged_trace = assessment["agent_trace"] + turn_result["trace"]
-
-    if turn_result["stop_generation"] or not turn_result["question"]:
+            })
+        if next_q:
+            insert_question_record(conn, next_q)
         update_assessment_state(
+            conn,
             assessment_id,
-            agent_trace=merged_trace,
+            current_difficulty=turn_result["next_difficulty"],
+            agent_trace=assessment["agent_trace"] + turn_result["trace"],
             agent_state=turn_result["agent_memory"],
         )
-        return NextQuestionResponse(
-            completed_generation=True,
-            question=None,
-            current_difficulty=assessment["current_difficulty"],
-            adaptive_transition=turn_result["adaptive_transition"],
-            questions_generated=len(questions),
-            total_questions=assessment["total_questions"],
-            adaptive_action=turn_result.get("adaptive_action"),
-            agent_trace=[AgentTraceItem(**t) for t in merged_trace],
-            agent_state=turn_result["agent_memory"],
-        )
-
-    next_q = dict(turn_result["question"])
-    next_q["assessment_id"] = assessment_id
-    insert_question_record(next_q)
-
-    update_assessment_state(
-        assessment_id,
-        current_difficulty=turn_result["next_difficulty"],
-        agent_trace=merged_trace,
-        agent_state=turn_result["agent_memory"],
-    )
-
-    return NextQuestionResponse(
-        completed_generation=False,
-        question=_to_public_question(next_q),
-        current_difficulty=turn_result["next_difficulty"],
-        adaptive_transition=turn_result["adaptive_transition"],
-        questions_generated=len(questions) + 1,
-        total_questions=assessment["total_questions"],
-        adaptive_action=turn_result.get("adaptive_action"),
-        agent_trace=[AgentTraceItem(**t) for t in merged_trace],
-        agent_state=turn_result["agent_memory"],
-    )
+    action = turn_result.get("adaptive_action")
+    if action in {"probe_weakness", "reinforce_prereq"}:
+        action = "follow_up"
+    return _turn_response(assessment, next_q, len(questions) + int(bool(next_q)), action)
 
 
 @router.post("/{assessment_id}/submit", response_model=DiagnosticReportResponse)
-def submit_assessment(assessment_id: str) -> DiagnosticReportResponse:
+def submit_assessment(assessment_id: str, session: SessionDigest) -> DiagnosticReportResponse:
     """
     Execute LangGraph Diagnostic Report Graph:
     knowledge_gap_analysis_agent -> report_generation_agent.
     """
-    assessment = get_assessment_record(assessment_id)
-    if not assessment:
-        raise HTTPException(status_code=404, detail="Assessment not found.")
+    assessment = _owned_assessment(assessment_id, session)
 
     existing = get_report_record(assessment_id)
     if existing and assessment["status"] == "completed":
@@ -448,6 +419,7 @@ def submit_assessment(assessment_id: str) -> DiagnosticReportResponse:
     questions = get_questions_for_assessment(assessment_id)
     answers = get_answers_for_assessment(assessment_id)
 
+    regraded = []
     try:
         for q in questions:
             ans = answers.get(q["id"])
@@ -455,7 +427,7 @@ def submit_assessment(assessment_id: str) -> DiagnosticReportResponse:
                 continue
             has_content = bool(ans.get("selected_option_ids")) or bool((ans.get("short_answer_text") or "").strip())
             if has_content and (ans.get("evaluation_status") != "evaluated" or ans.get("score") is None):
-                eval_data = _evaluate_answer_record(
+                eval_data = evaluate_answer_record(
                     q,
                     ans.get("selected_option_ids", []),
                     ans.get("short_answer_text"),
@@ -466,7 +438,7 @@ def submit_assessment(assessment_id: str) -> DiagnosticReportResponse:
                     **eval_data,
                     "answered_at": ans["answered_at"],
                 }
-                upsert_answer_record(updated)
+                regraded.append(updated)
                 answers[q["id"]] = updated
 
         metrics, synthesis, rep_trace = run_report_agent(
@@ -477,7 +449,7 @@ def submit_assessment(assessment_id: str) -> DiagnosticReportResponse:
     except AIConfigurationError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Diagnostic evaluation failed: {exc}") from exc
+        raise HTTPException(status_code=502, detail="The AI could not finish your evaluation. Your saved answers are available to retry.") from exc
 
     completed_at = utc_now_iso()
     merged_trace = assessment["agent_trace"] + rep_trace
@@ -544,20 +516,27 @@ def submit_assessment(assessment_id: str) -> DiagnosticReportResponse:
         agent_trace=[AgentTraceItem(**t) for t in merged_trace],
     )
 
-    save_report_record(assessment_id, report.model_dump())
-    update_assessment_state(
-        assessment_id,
-        status="completed",
-        agent_trace=merged_trace,
-        overall_score=metrics["overall_score"],
-        coverage_ratio=metrics["coverage_ratio"],
-        completed_at=completed_at,
-    )
+    with get_connection() as conn:
+        if not claim_revision(conn, assessment):
+            raise _stale_session()
+        for answer in regraded:
+            upsert_answer_record(conn, answer)
+        save_report_record(conn, assessment_id, report.model_dump())
+        update_assessment_state(
+            conn,
+            assessment_id,
+            status="completed",
+            agent_trace=merged_trace,
+            overall_score=metrics["overall_score"],
+            coverage_ratio=metrics["coverage_ratio"],
+            completed_at=completed_at,
+        )
     return report
 
 
 @router.get("/{assessment_id}/report", response_model=DiagnosticReportResponse)
-def get_assessment_report(assessment_id: str) -> DiagnosticReportResponse:
+def get_assessment_report(assessment_id: str, session: SessionDigest) -> DiagnosticReportResponse:
+    _owned_assessment(assessment_id, session)
     report = get_report_record(assessment_id)
     if not report:
         raise HTTPException(
