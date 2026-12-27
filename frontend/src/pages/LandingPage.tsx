@@ -89,16 +89,19 @@ export function LandingPage() {
           </div>
         </div>
       </section>
-      <div className="wrap home">
-        <div className="between heading-row">
-          <h2>Choose your path</h2>
-          <Link className="plain" to="/how">
-            How it works <ArrowUpRight />
-          </Link>
+      <div className="lower-wash">
+        <div className="contour-bridge" aria-hidden="true" />
+        <div className="wrap home">
+          <div className="between heading-row">
+            <h2>Choose your path</h2>
+            <Link className="plain" to="/how">
+              How it works <ArrowUpRight />
+            </Link>
+          </div>
+          <Paths />
+          <FieldNote />
+          <QuickStart />
         </div>
-        <Paths />
-        <FieldNote />
-        <QuickStart />
       </div>
     </>
   )
