@@ -12,6 +12,14 @@ import {
 } from 'lucide-react'
 import { modes, modeKeys, Back } from '../components/Common'
 import { Trail } from '../components/Trail'
+import { FieldNote } from '../components/AgentPreview'
+import '../components/agent-preview.css'
+
+const modeMeta = {
+  skill: '01 · Single topic',
+  career: '02 · Target role',
+  resume: '03 · PDF or text',
+}
 
 function Paths() {
   return (
@@ -21,6 +29,7 @@ function Paths() {
         return (
           <Link key={k} to={'/configure/' + k} className={'path ' + k}>
             <div>
+              <span className="path-kicker">{modeMeta[k]}</span>
               <h3>{m.name}</h3>
               <p>{m.summary}</p>
             </div>
@@ -88,6 +97,7 @@ export function LandingPage() {
           </Link>
         </div>
         <Paths />
+        <FieldNote />
         <QuickStart />
       </div>
     </>
