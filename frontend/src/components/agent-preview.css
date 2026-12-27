@@ -1,3 +1,59 @@
+/* Faded alpine mist + contour lines linking the hero softly into the lower sheet */
+.hero::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 92px;
+  background: linear-gradient(
+    180deg,
+    rgb(242 246 253 / 0%) 0%,
+    rgb(242 246 253 / 62%) 56%,
+    #f0f5fd 100%
+  );
+  pointer-events: none;
+  z-index: 0;
+}
+.hero .hero-inner {
+  position: relative;
+  z-index: 1;
+}
+
+.lower-wash {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: linear-gradient(
+    180deg,
+    #f0f5fd 0%,
+    #f4f8fe 18%,
+    #f8faff 48%,
+    #fcfdff 76%,
+    #ffffff 100%
+  );
+}
+.contour-bridge {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 760px;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0.72;
+  background-image:
+    radial-gradient(ellipse 68% 42% at 78% 0%, rgb(38 75 223 / 8%) 0%, transparent 72%),
+    radial-gradient(ellipse 52% 34% at 14% 8%, rgb(255 121 37 / 4.5%) 0%, transparent 68%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 520' fill='none'%3E%3Cpath d='M-40 58 C210 18 420 96 680 54 C940 12 1190 92 1480 42' stroke='%23264bdf' stroke-opacity='0.095' stroke-width='1.15'/%3E%3Cpath d='M-40 112 C240 66 460 158 740 108 C1010 60 1220 146 1480 96' stroke='%23264bdf' stroke-opacity='0.08' stroke-width='1.1'/%3E%3Cpath d='M-40 174 C220 132 490 218 790 166 C1050 122 1250 198 1480 156' stroke='%23264bdf' stroke-opacity='0.068' stroke-width='1.05'/%3E%3Cpath d='M-40 244 C260 202 530 282 840 232 C1100 190 1280 256 1480 220' stroke='%233d60b8' stroke-opacity='0.056' stroke-width='1'/%3E%3Cpath d='M-40 318 C280 278 560 352 880 304 C1140 264 1300 322 1480 294' stroke='%234a6db8' stroke-opacity='0.044' stroke-width='1'/%3E%3Cpath d='M-40 398 C300 364 600 426 920 384 C1170 352 1320 398 1480 374' stroke='%235a7ab8' stroke-opacity='0.032' stroke-width='1'/%3E%3Cpath d='M980 -10 C1080 54 1190 30 1310 102 C1390 150 1445 142 1480 178' stroke='%23264bdf' stroke-opacity='0.07' stroke-width='1.05' stroke-dasharray='4 6'/%3E%3Cpath d='M1040 42 C1130 98 1220 82 1335 148 C1405 188 1450 184 1480 210' stroke='%23ff7925' stroke-opacity='0.14' stroke-width='1.1' stroke-dasharray='3 7'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: top center;
+  background-size: 100% auto, 100% auto, cover;
+  mask-image: linear-gradient(180deg, #000 0%, #000 34%, rgb(0 0 0 / 35%) 68%, transparent 100%);
+}
+.lower-wash .home {
+  padding-top: 38px;
+}
+.lower-wash footer {
+  margin-top: 0;
+}
+
 /* Editorial specimen plate matching SkillMate's alpine field-guide tokens */
 
 .path-kicker {
