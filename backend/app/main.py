@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .config import get_settings, reload_settings
+from .config import get_settings
 from .database import init_db
 from .routers import assessments, resume
 from .schemas import HealthResponse
@@ -27,9 +31,9 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origins if settings.cors_origins else ["*"],
+    allow_origins=settings.cors_origins,
     allow_origin_regex=settings.cors_origin_regex,
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -38,26 +42,37 @@ app.include_router(assessments.router)
 app.include_router(resume.router)
 
 
-@app.get("/", tags=["meta"])
-def root() -> dict[str, str]:
-    return {
-        "service": "SKILLMATE AI",
-        "tagline": "Discover Your Gaps. Master Your Skills.",
-        "docs": "/docs",
-        "health": "/api/health",
-    }
+# A normal Vite build can share the API origin. Serve only public assets
+# and explicit SPA routes, never a directory containing source or user data.
+web = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+if (web / "index.html").is_file() and (web / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=web / "assets"), name="assets")
+
+    @app.get("/", include_in_schema=False)
+    @app.get("/select", include_in_schema=False)
+    @app.get("/history", include_in_schema=False)
+    @app.get("/how", include_in_schema=False)
+    @app.get("/configure/{mode}", include_in_schema=False)
+    @app.get("/assessment/{assessment_id}", include_in_schema=False)
+    @app.get("/results/{assessment_id}", include_in_schema=False)
+    def frontend() -> FileResponse:
+        return FileResponse(web / "index.html", headers={"Cache-Control": "no-cache"})
+else:
+    @app.get("/", tags=["meta"])
+    def root() -> dict[str, str]:
+        return {"service": "SkillMate AI API", "docs": "/docs", "health": "/api/health"}
 
 
 @app.get("/api/health", response_model=HealthResponse, tags=["meta"])
 def health_check() -> HealthResponse:
-    current = reload_settings()
+    current = get_settings()
     langgraph_ready = bool(
         assessment_agent.session_init_graph is not None
         and assessment_agent.adaptive_turn_graph is not None
         and assessment_agent.report_graph is not None
     )
     msg = (
-        f"Ready — Gemini ({current.gemini_model}) and 7-stage LangGraph adaptive agent online."
+        f"Gemini ({current.gemini_model}) is configured. The 7-stage assessment workflow is ready."
         if current.ai_configured
         else "Backend online, but GEMINI_API_KEY is not set in backend/.env. Add your key to enable live AI assessments."
     )
@@ -69,3 +84,4 @@ def health_check() -> HealthResponse:
         langgraph_ready=langgraph_ready,
         message=msg,
     )
+

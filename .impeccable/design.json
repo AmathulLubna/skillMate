@@ -1,0 +1,370 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-27T11:34:13Z",
+  "title": "SkillMate AI design system",
+  "extensions": {
+    "colorMeta": {
+      "blue": {
+        "role": "primary",
+        "displayName": "Cobalt",
+        "tonalRamp": [
+          "oklch(15% 0.0455 266.3)",
+          "oklch(26% 0.1000 266.3)",
+          "oklch(38% 0.1614 266.3)",
+          "oklch(49% 0.2273 266.3)",
+          "oklch(61% 0.2000 266.3)",
+          "oklch(72% 0.1409 266.3)",
+          "oklch(84% 0.0818 266.3)",
+          "oklch(95% 0.0227 266.3)"
+        ]
+      },
+      "deep": {
+        "role": "primary",
+        "displayName": "Deep cobalt",
+        "tonalRamp": [
+          "oklch(15% 0.0418 265.9)",
+          "oklch(26% 0.0920 265.9)",
+          "oklch(38% 0.1484 265.9)",
+          "oklch(49% 0.2090 265.9)",
+          "oklch(61% 0.1839 265.9)",
+          "oklch(72% 0.1296 265.9)",
+          "oklch(84% 0.0752 265.9)",
+          "oklch(95% 0.0209 265.9)"
+        ]
+      },
+      "pale": {
+        "role": "primary",
+        "displayName": "Ice blue",
+        "tonalRamp": [
+          "oklch(15% 0.0040 267.3)",
+          "oklch(26% 0.0087 267.3)",
+          "oklch(38% 0.0141 267.3)",
+          "oklch(49% 0.0199 267.3)",
+          "oklch(61% 0.0175 267.3)",
+          "oklch(72% 0.0123 267.3)",
+          "oklch(84% 0.0072 267.3)",
+          "oklch(95% 0.0020 267.3)"
+        ]
+      },
+      "marker": {
+        "role": "secondary",
+        "displayName": "Trail orange",
+        "tonalRamp": [
+          "oklch(15% 0.0371 47.2)",
+          "oklch(26% 0.0815 47.2)",
+          "oklch(38% 0.1316 47.2)",
+          "oklch(49% 0.1853 47.2)",
+          "oklch(61% 0.1631 47.2)",
+          "oklch(72% 0.1149 47.2)",
+          "oklch(84% 0.0667 47.2)",
+          "oklch(95% 0.0185 47.2)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Midnight ink",
+        "tonalRamp": [
+          "oklch(15% 0.0132 263.8)",
+          "oklch(26% 0.0290 263.8)",
+          "oklch(38% 0.0469 263.8)",
+          "oklch(49% 0.0660 263.8)",
+          "oklch(61% 0.0581 263.8)",
+          "oklch(72% 0.0409 263.8)",
+          "oklch(84% 0.0238 263.8)",
+          "oklch(95% 0.0066 263.8)"
+        ]
+      },
+      "sub": {
+        "role": "neutral",
+        "displayName": "Slate",
+        "tonalRamp": [
+          "oklch(15% 0.0085 257.4)",
+          "oklch(26% 0.0188 257.4)",
+          "oklch(38% 0.0303 257.4)",
+          "oklch(49% 0.0427 257.4)",
+          "oklch(61% 0.0375 257.4)",
+          "oklch(72% 0.0265 257.4)",
+          "oklch(84% 0.0154 257.4)",
+          "oklch(95% 0.0043 257.4)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Divider",
+        "tonalRamp": [
+          "oklch(15% 0.0039 263.0)",
+          "oklch(26% 0.0085 263.0)",
+          "oklch(38% 0.0137 263.0)",
+          "oklch(49% 0.0193 263.0)",
+          "oklch(61% 0.0169 263.0)",
+          "oklch(72% 0.0119 263.0)",
+          "oklch(84% 0.0069 263.0)",
+          "oklch(95% 0.0019 263.0)"
+        ]
+      },
+      "faint": {
+        "role": "neutral",
+        "displayName": "Mist",
+        "tonalRamp": [
+          "oklch(15% 0.0017 264.5)",
+          "oklch(26% 0.0038 264.5)",
+          "oklch(38% 0.0061 264.5)",
+          "oklch(49% 0.0086 264.5)",
+          "oklch(61% 0.0076 264.5)",
+          "oklch(72% 0.0053 264.5)",
+          "oklch(84% 0.0031 264.5)",
+          "oklch(95% 0.0009 264.5)"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "tonalRamp": [
+          "oklch(15% 0.0000 0.0)",
+          "oklch(26% 0.0000 0.0)",
+          "oklch(38% 0.0000 0.0)",
+          "oklch(49% 0.0000 0.0)",
+          "oklch(61% 0.0000 0.0)",
+          "oklch(72% 0.0000 0.0)",
+          "oklch(84% 0.0000 0.0)",
+          "oklch(95% 0.0000 0.0)"
+        ]
+      },
+      "green": {
+        "role": "tertiary",
+        "displayName": "Confirmation green",
+        "tonalRamp": [
+          "oklch(15% 0.0182 173.4)",
+          "oklch(26% 0.0401 173.4)",
+          "oklch(38% 0.0647 173.4)",
+          "oklch(49% 0.0911 173.4)",
+          "oklch(61% 0.0802 173.4)",
+          "oklch(72% 0.0565 173.4)",
+          "oklch(84% 0.0328 173.4)",
+          "oklch(95% 0.0091 173.4)"
+        ]
+      },
+      "amber": {
+        "role": "tertiary",
+        "displayName": "Review amber",
+        "tonalRamp": [
+          "oklch(15% 0.0238 57.2)",
+          "oklch(26% 0.0523 57.2)",
+          "oklch(38% 0.0843 57.2)",
+          "oklch(49% 0.1188 57.2)",
+          "oklch(61% 0.1045 57.2)",
+          "oklch(72% 0.0736 57.2)",
+          "oklch(84% 0.0428 57.2)",
+          "oklch(95% 0.0119 57.2)"
+        ]
+      },
+      "red": {
+        "role": "tertiary",
+        "displayName": "Error red",
+        "tonalRamp": [
+          "oklch(15% 0.0322 29.1)",
+          "oklch(26% 0.0709 29.1)",
+          "oklch(38% 0.1145 29.1)",
+          "oklch(49% 0.1612 29.1)",
+          "oklch(61% 0.1419 29.1)",
+          "oklch(72% 0.1000 29.1)",
+          "oklch(84% 0.0580 29.1)",
+          "oklch(95% 0.0161 29.1)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Opening headline"
+      },
+      "emphasis": {
+        "displayName": "Emphasis",
+        "purpose": "Second line in Source Serif 4 italic"
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Page titles"
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Explanations and answers"
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Navigation and actions"
+      }
+    },
+    "shadows": [
+      {
+        "name": "primary",
+        "value": "0 4px 10px #224bdb22",
+        "purpose": "Primary action at rest."
+      },
+      {
+        "name": "primary-hover",
+        "value": "0 5px 14px #2346c237",
+        "purpose": "Hover on an enabled primary action."
+      },
+      {
+        "name": "menu",
+        "value": "0 10px 16px #0f204014",
+        "purpose": "Expanded phone navigation."
+      },
+      {
+        "name": "dialog",
+        "value": "0 18px 60px #071f4340",
+        "purpose": "Modal above its dimmed backdrop."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(.2,.75,.15,1)",
+        "purpose": "Control movement and entrance easing."
+      },
+      {
+        "name": "control",
+        "value": "180ms",
+        "purpose": "Text, background and border changes."
+      },
+      {
+        "name": "progress",
+        "value": "350ms",
+        "purpose": "Question progress bar width."
+      },
+      {
+        "name": "trail",
+        "value": "4100ms",
+        "purpose": "One pass from the lower trail to the flag. Keep the marker hidden for reduced motion."
+      },
+      {
+        "name": "depth",
+        "value": "1050px",
+        "purpose": "Perspective for scroll-linked scenery. Freeze all planes for reduced motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "compact-phone",
+        "value": "365px"
+      },
+      {
+        "name": "phone",
+        "value": "480px"
+      },
+      {
+        "name": "single-column",
+        "value": "760px"
+      },
+      {
+        "name": "compact-map",
+        "value": "930px"
+      },
+      {
+        "name": "compact-header",
+        "value": "970px"
+      },
+      {
+        "name": "compact-setup",
+        "value": "990px"
+      },
+      {
+        "name": "compact-history",
+        "value": "1030px"
+      },
+      {
+        "name": "narrow-margins",
+        "value": "1150px"
+      },
+      {
+        "name": "wide-panorama",
+        "value": "1750px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary action",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Advance to the next step.",
+      "html": "<button type=\"button\" class=\"ds-button ds-primary\">Begin assessment <svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.9\"><path d=\"M5 12h14m-7-7 7 7-7 7\"/></svg></button>",
+      "css": ".ds-button{font:620 .95rem/1.25 DM,\"DM Sans\",Arial,sans-serif;letter-spacing:-.012em;display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:48px;padding:0 20px;border-radius:10px;border:1px solid transparent;cursor:pointer;transition:color .18s,background-color .18s,border-color .18s,box-shadow .2s,transform .22s var(--ease,cubic-bezier(.2,.75,.15,1))}.ds-button:not(:disabled):active{transform:scale(.98)}.ds-button:disabled{opacity:.54;cursor:default}.ds-primary{background:var(--blue,#264bdf);color:white;box-shadow:0 4px 10px #224bdb22}.ds-primary:hover:not(:disabled){background:var(--deep,#1939be);box-shadow:0 5px 14px #2346c237}.ds-primary svg{transition:transform .2s var(--ease,cubic-bezier(.2,.75,.15,1))}.ds-primary:hover:not(:disabled) svg{transform:translateX(3px)} :focus-visible{outline:3px solid #2752cd;outline-offset:4px}@media(prefers-reduced-motion:reduce){.ds-button,.ds-button svg,.ds-link,.ds-nav a,.ds-answer{transition:none}}"
+    },
+    {
+      "name": "Secondary action",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Offer a second choice in an assessment.",
+      "html": "<button type=\"button\" class=\"ds-button ds-secondary\">Review &amp; submit</button>",
+      "css": ".ds-button{font:620 .95rem/1.25 DM,\"DM Sans\",Arial,sans-serif;letter-spacing:-.012em;display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:48px;padding:0 20px;border-radius:10px;border:1px solid transparent;cursor:pointer;transition:color .18s,background-color .18s,border-color .18s,box-shadow .2s,transform .22s var(--ease,cubic-bezier(.2,.75,.15,1))}.ds-button:not(:disabled):active{transform:scale(.98)}.ds-button:disabled{opacity:.54;cursor:default}.ds-secondary{border-color:#cdd6e7;color:var(--ink,#101f40);background:white}.ds-secondary:hover:not(:disabled){background:var(--pale,#ebf1ff);color:var(--deep,#1939be);border-color:#b3c4f6} :focus-visible{outline:3px solid #2752cd;outline-offset:4px}@media(prefers-reduced-motion:reduce){.ds-button,.ds-button svg,.ds-link,.ds-nav a,.ds-answer{transition:none}}"
+    },
+    {
+      "name": "Text action",
+      "kind": "button",
+      "refersTo": "button-plain",
+      "description": "Link a result to the practice plan.",
+      "html": "<button type=\"button\" class=\"ds-link\">See practice plan <svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.9\"><path d=\"M5 12h14m-7-7 7 7-7 7\"/></svg></button>",
+      "css": ".ds-link{font:620 .95rem/1.25 DM,\"DM Sans\",Arial,sans-serif;letter-spacing:-.012em;display:inline-flex;align-items:center;gap:7px;background:none;border:0;min-height:44px;padding:0;color:var(--blue,#264bdf);cursor:pointer;text-underline-offset:4px;transition:color .18s}.ds-link:hover,.ds-link:active{color:var(--deep,#1939be);text-decoration:underline} :focus-visible{outline:3px solid #2752cd;outline-offset:4px}@media(prefers-reduced-motion:reduce){.ds-button,.ds-button svg,.ds-link,.ds-nav a,.ds-answer{transition:none}}"
+    },
+    {
+      "name": "Main navigation",
+      "kind": "nav",
+      "refersTo": "navigation",
+      "description": "Indicate the current page with an underline.",
+      "html": "<nav class=\"ds-nav\" aria-label=\"Main navigation\"><a href=\"/\" aria-current=\"page\">Home</a><a href=\"/select\">Assessments</a><a href=\"/how\">How it works</a></nav>",
+      "css": ".ds-nav{display:flex;align-items:center;gap:clamp(12px,3vw,38px);flex-wrap:wrap;border-bottom:1px solid #e5eaf4}.ds-nav a{font:620 .95rem/1.25 DM,\"DM Sans\",Arial,sans-serif;letter-spacing:-.012em;display:grid;align-items:center;min-height:48px;color:#46536b;text-decoration:none;transition:color .18s}.ds-nav a:hover,.ds-nav a[aria-current]{color:var(--blue,#264bdf)}.ds-nav a[aria-current]{box-shadow:inset 0 -3px var(--blue,#264bdf)}.ds-nav a:active{color:var(--deep,#1939be)} :focus-visible{outline:3px solid #2752cd;outline-offset:4px}@media(prefers-reduced-motion:reduce){.ds-button,.ds-button svg,.ds-link,.ds-nav a,.ds-answer{transition:none}}"
+    },
+    {
+      "name": "Text field",
+      "kind": "input",
+      "refersTo": "input-text",
+      "description": "Keep the visible label above a free-form skill.",
+      "html": "<label class=\"ds-field\">Technical skill<input type=\"text\" placeholder=\"Python\"></label>",
+      "css": ".ds-field{display:grid;gap:10px;color:var(--ink,#101f40);font:660 1rem/1.4 DM,\"DM Sans\",Arial,sans-serif;letter-spacing:-.015em}.ds-field input{min-width:0;padding:13px 15px;border-radius:10px;border:1px solid #abb8d0;background:white;color:var(--ink,#101f40);caret-color:var(--blue,#264bdf);font:400 1rem/1.55 DM,\"DM Sans\",Arial,sans-serif}.ds-field input::placeholder{color:#616e83}.ds-field input:hover,.ds-field input:focus-visible{border-color:var(--blue,#264bdf)} :focus-visible{outline:3px solid #2752cd;outline-offset:4px}@media(prefers-reduced-motion:reduce){.ds-button,.ds-button svg,.ds-link,.ds-nav a,.ds-answer{transition:none}}"
+    },
+    {
+      "name": "Selected topic",
+      "kind": "chip",
+      "refersTo": "choice-selected",
+      "description": "Use a checkmark and pressed state to identify a chosen topic.",
+      "html": "<button type=\"button\" class=\"ds-choice\" aria-pressed=\"true\"><svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.9\"><path d=\"m20 6-11 11-5-5\"/></svg> Python</button>",
+      "css": ".ds-choice{display:inline-flex;align-items:center;gap:5px;min-height:45px;padding:7px 16px;border-radius:10px;font:580 .94rem/1.55 DM,\"DM Sans\",Arial,sans-serif;color:var(--ink,#101f40);background:white;border:1px solid #cdd7e6;cursor:pointer}.ds-choice[aria-pressed=true]{background:var(--pale,#ebf1ff);border-color:var(--blue,#264bdf);color:var(--deep,#1939be)}.ds-choice:hover{border-color:var(--blue,#264bdf)}.ds-choice:active{border-color:var(--deep,#1939be)} :focus-visible{outline:3px solid #2752cd;outline-offset:4px}@media(prefers-reduced-motion:reduce){.ds-button,.ds-button svg,.ds-link,.ds-nav a,.ds-answer{transition:none}}"
+    },
+    {
+      "name": "Setup sheet",
+      "kind": "card",
+      "refersTo": "sheet",
+      "description": "Group related settings behind a quiet border.",
+      "html": "<section class=\"ds-sheet\"><h2>Choose a skill</h2><p>A local rule selects each follow-up from a question bank.</p></section>",
+      "css": ".ds-sheet{background:white;color:var(--ink,#101f40);padding:32px;border:1px solid var(--line,#dbe2ef);border-radius:var(--radius,16px);font:400 1rem/1.55 DM,\"DM Sans\",Arial,sans-serif}.ds-sheet h2{margin:0;font-size:1.24rem;line-height:1.16;letter-spacing:-.02em;font-weight:720}.ds-sheet p{margin:18px 0 0;padding-top:18px;border-top:1px solid var(--line,#dbe2ef);font-size:.88rem;color:var(--sub,#495970)}@media(max-width:760px){.ds-sheet{padding:20px}}"
+    },
+    {
+      "name": "Answer choice",
+      "kind": "custom",
+      "refersTo": "answer",
+      "description": "Make the entire answer label selectable.",
+      "html": "<label class=\"ds-answer\"><input type=\"checkbox\" checked>Lists are mutable.</label>",
+      "css": ".ds-answer{box-sizing:border-box;display:flex;align-items:center;gap:13px;font:500 1rem/1.55 DM,\"DM Sans\",Arial,sans-serif;min-height:56px;padding:13px 17px;background:white;color:var(--ink,#101f40);border:1px solid #ced8e9;border-radius:11px;cursor:pointer;transition:background-color .15s,border-color .15s}.ds-answer input{margin:0;width:1.2rem;height:1.2rem;accent-color:var(--blue,#264bdf)}.ds-answer:hover{border-color:#7b99e4}.ds-answer:has(:checked){background:var(--pale,#ebf1ff);border-color:var(--blue,#264bdf);color:var(--deep,#1939be)}.ds-answer:active{border-color:var(--deep,#1939be)} :focus-visible{outline:3px solid #2752cd;outline-offset:4px}@media(prefers-reduced-motion:reduce){.ds-button,.ds-button svg,.ds-link,.ds-nav a,.ds-answer{transition:none}}"
+    }
+  ],
+  "narrative": {
+    "northStar": "An illustrated mountain field guide",
+    "overview": "The summit and its winding trail introduce the assessment. The ice axe, backpack and folded map help students recognize the same choice again during setup.\n\nOnce a check starts, the question takes priority. The report follows a student's answer through the reasoning to a specific exercise.",
+    "keyCharacteristics": [
+      "Painted alpine scenery with a single moving trail marker.",
+      "Dark type on white, with cobalt for actions and orientation.",
+      "Expandable evidence beside each concept score."
+    ],
+    "rules": [],
+    "dos": [
+      "Do distinguish skipped questions and untested concepts from incorrect answers.",
+      "Do label a single response as an early signal."
+    ],
+    "donts": [
+      "Don't present a practice score as certification.",
+      "Don't require animation, hover or color alone to understand a result."
+    ]
+  }
+}

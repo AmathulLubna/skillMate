@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-from typing import Type, TypeVar
+from typing import TYPE_CHECKING, Type, TypeVar
 from pydantic import BaseModel
-from langchain_google_genai import ChatGoogleGenerativeAI
 
-from ..config import get_settings, reload_settings
+from ..config import get_settings
+
+if TYPE_CHECKING:
+    from langchain_google_genai import ChatGoogleGenerativeAI
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -13,13 +15,19 @@ class AIConfigurationError(RuntimeError):
     """Raised when GEMINI_API_KEY is missing or invalid."""
 
 
+class ModelResponseError(RuntimeError):
+    """The provider did not supply a usable structured response."""
+
+
 def get_gemini_llm(temperature: float = 0.4) -> ChatGoogleGenerativeAI:
-    settings = reload_settings()
+    settings = get_settings()
     if not settings.ai_configured:
         raise AIConfigurationError(
-            "GEMINI_API_KEY is not configured. Copy backend/.env.example to backend/.env "
-            "and add your free Google Gemini API key from Google AI Studio."
+            "AI assessments are unavailable. Try local practice or configure GEMINI_API_KEY on the server."
         )
+    # Loading the provider SDK is unnecessary for health, history and saved reports.
+    from langchain_google_genai import ChatGoogleGenerativeAI
+
     return ChatGoogleGenerativeAI(
         model=settings.gemini_model,
         google_api_key=settings.gemini_api_key,
@@ -37,14 +45,19 @@ def invoke_structured(
     temperature: float = 0.35,
 ) -> T:
     """Invoke Gemini with strict Pydantic structured output."""
-    llm = get_gemini_llm(temperature=temperature)
-    structured_llm = llm.with_structured_output(schema)
-    result = structured_llm.invoke(
-        [
-            ("system", system_prompt),
-            ("human", user_prompt),
-        ]
-    )
-    if isinstance(result, schema):
-        return result
-    return schema.model_validate(result)
+    try:
+        llm = get_gemini_llm(temperature=temperature)
+        structured_llm = llm.with_structured_output(schema)
+        result = structured_llm.invoke(
+            [
+                ("system", system_prompt),
+                ("human", user_prompt),
+            ]
+        )
+        if isinstance(result, schema):
+            return result
+        return schema.model_validate(result)
+    except AIConfigurationError:
+        raise
+    except Exception as exc:
+        raise ModelResponseError("Could not get a valid response from Gemini.") from exc

@@ -69,8 +69,10 @@ def compute_adaptive_difficulty(
       intermediate-level questions in a row (enforced by caller streak + questions_asked >= 5).
     """
     idx = DIFFICULTY_ORDER.index(current_difficulty) if current_difficulty in DIFFICULTY_ORDER else 1
-    if last_score is None or questions_asked == 0:
+    if questions_asked == 0:
         return initial_difficulty, f"Started at chosen {initial_difficulty} difficulty."
+    if last_score is None:
+        return current_difficulty, "Kept the same level after a skipped question."
 
     # Guardrail: beginner students stay within beginner/intermediate unless thoroughly proven
     max_idx = 2
@@ -101,6 +103,7 @@ def compute_transparent_metrics(
     concept_blueprint: list[dict[str, Any]],
     questions: list[dict[str, Any]],
     answers_by_qid: dict[str, dict[str, Any]],
+    planned_questions: int | None = None,
 ) -> dict[str, Any]:
     """
     Transparent, deterministic scoring engine.
@@ -154,7 +157,8 @@ def compute_transparent_metrics(
             overall_weight_total += weight
             answered_count += 1
 
-    total_questions = len(questions)
+    # Early submission still counts against the original assessment length.
+    total_questions = max(len(questions), planned_questions or 0)
     coverage_ratio = round(answered_count / total_questions, 3) if total_questions > 0 else 0.0
     overall_score = (
         round(overall_weighted_sum / overall_weight_total, 1)
@@ -174,17 +178,17 @@ def compute_transparent_metrics(
             score_val = None
             sufficiency = "not_tested"
             mastery = "not_tested"
-            note = "Not evaluated in this session — retake to verify this concept."
+            note = "You did not answer a question on this concept."
             insufficient.append(entry["concept"])
         else:
             score_val = round(entry["weighted_score_sum"] / entry["weight_sum"], 1)
             if tested == 1:
                 sufficiency = "limited_evidence"
-                note = "Based on 1 question only — directional signal, not conclusive."
+                note = "This score comes from one answer. Try another question to check your understanding."
                 insufficient.append(entry["concept"])
             else:
                 sufficiency = "sufficient"
-                note = f"Evaluated across {tested} difficulty-weighted questions."
+                note = f"Based on {tested} answers, weighted by difficulty."
 
             if score_val >= 80:
                 mastery = "strong"
@@ -215,23 +219,26 @@ def compute_transparent_metrics(
         key=lambda c: (c["score"] is None, -(c["score"] if c["score"] is not None else -1))
     )
 
-    if overall_score >= 85 and coverage_ratio >= 0.75:
+    if answered_count == 0:
+        readiness = "Insufficient Responses"
+    elif answered_count < 2 or coverage_ratio < 0.5:
+        readiness = "Limited Evidence"
+    elif overall_score >= 85 and coverage_ratio >= 0.75:
         readiness = "Strong Mastery"
     elif overall_score >= 70:
         readiness = "Solid Foundation"
     elif overall_score >= 50:
         readiness = "Developing — Targeted Gaps"
-    elif answered_count == 0:
-        readiness = "Insufficient Responses"
     else:
         readiness = "Foundational Gaps Detected"
 
     methodology = (
-        "Deterministic difficulty-weighted scoring: Beginner=1.0x, Intermediate=1.25x, "
-        "Advanced=1.5x. MCQs are binary (0/100). Multi-select uses net partial credit: "
-        "max(0, (true_positives − false_positives) / total_correct) × 100. Short answers "
-        "are rubric-scored (0–100) by Gemini. Concepts with 0 questions are marked "
-        "'not_tested' and concepts with 1 question are flagged 'limited_evidence'."
+        "Your score uses answered questions only. Beginner questions count once, intermediate "
+        "questions count 1.25 times and advanced questions count 1.5 times. Single choices earn "
+        "0 or 100%. For multiple selections, subtract wrong picks from correct picks, divide by "
+        "the number of correct choices and round negative scores up to zero. Gemini grades written "
+        "answers against a rubric. Coverage shows how many planned questions you answered. "
+        "A concept tested just once has limited evidence."
     )
 
     return {
@@ -254,24 +261,33 @@ def analyze_history_trends(
     reports_by_id: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     """Compare assessments targeting the same skill/role over time to highlight progress and repeated gaps."""
-    grouped: dict[str, list[dict[str, Any]]] = {}
+    grouped: dict[tuple[str, ...], list[dict[str, Any]]] = {}
     for item in completed_assessments:
-        key = item["target_label"].strip().lower()
+        mode = item.get("mode", "skill")
+        # A résumé title can change between runs or refer to entirely different
+        # skills. Compare its selections independently of their order.
+        if mode == "resume" and item.get("skills"):
+            key = (mode, *sorted({s.strip().casefold() for s in item["skills"]}))
+        else:
+            key = (mode, " ".join(item["target_label"].casefold().split()))
         grouped.setdefault(key, []).append(item)
 
     concepts_improved: list[dict[str, Any]] = []
-    weakness_counter: dict[str, int] = {}
+    repeated: dict[str, int] = {}
     comparison_pairs: list[dict[str, Any]] = []
 
-    for key, runs in grouped.items():
+    for runs in grouped.values():
         # Sort chronological ascending
         runs_sorted = sorted(runs, key=lambda r: r.get("completed_at") or r["created_at"])
+        weakness_counter: dict[str, int] = {}
         for run in runs_sorted:
             rep = reports_by_id.get(run["id"])
             if not rep:
                 continue
-            for wk in rep.get("weakest_concepts", []):
+            for wk in set(rep.get("weakest_concepts", [])):
                 weakness_counter[wk] = weakness_counter.get(wk, 0) + 1
+                if weakness_counter[wk] >= 2:
+                    repeated[wk] = max(repeated.get(wk, 0), weakness_counter[wk])
 
         if len(runs_sorted) >= 2:
             prev_run = runs_sorted[-2]
@@ -290,7 +306,8 @@ def analyze_history_trends(
                 if m.get("score") is not None
             }
 
-            all_concepts = sorted(set(prev_concepts) | set(latest_concepts))
+            # A previously scored concept absent in the latest run is not "new".
+            all_concepts = sorted(latest_concepts)
             concept_deltas: list[dict[str, Any]] = []
             for concept in all_concepts:
                 p_score = prev_concepts.get(concept)
@@ -339,10 +356,7 @@ def analyze_history_trends(
                 }
             )
 
-    repeated_weaknesses = [
-        concept for concept, count in sorted(weakness_counter.items(), key=lambda x: -x[1])
-        if count >= 2
-    ]
+    repeated_weaknesses = sorted(repeated, key=lambda concept: (-repeated[concept], concept))
 
     return {
         "concepts_improved": concepts_improved,

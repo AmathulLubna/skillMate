@@ -1,0 +1,249 @@
+.setup {
+  max-width: 1090px;
+}
+.setup-title {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+  justify-content: space-between;
+  margin-bottom: 32px;
+}
+.setup-title .lede {
+  margin-bottom: 0;
+}
+.setup-title img {
+  width: 106px;
+  height: 106px;
+  object-fit: contain;
+  margin-right: 24px;
+}
+.setup-grid {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: 26px;
+  align-items: start;
+  margin-bottom: 18px;
+}
+.sheet {
+  border: 1px solid var(--line);
+  padding: 32px;
+  border-radius: var(--radius);
+  min-width: 0;
+  background: #fff;
+}
+.options,
+.settings,
+.resume-entry,
+.field,
+.found {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.setup .sheet h2 {
+  font-size: 1.24rem;
+  letter-spacing: -0.02em;
+}
+.settings {
+  background: var(--faint);
+  gap: 22px;
+}
+.settings > h2 {
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+.settings .btn {
+  margin-top: 8px;
+}
+.options {
+  gap: 24px;
+}
+.options > h2 {
+  margin-bottom: -10px;
+}
+.field {
+  gap: 10px;
+}
+.field h3,
+.field label,
+.resume-entry label {
+  font-size: 1rem;
+  font-weight: 660;
+  letter-spacing: -0.015em;
+  line-height: 1.4;
+}
+.field label span {
+  font-weight: 400;
+  color: var(--sub);
+}
+input[type='text'],
+textarea,
+select {
+  border-radius: 10px;
+  padding: 13px 15px;
+  min-width: 0;
+  width: 100%;
+  border: 1px solid #abb8d0;
+  caret-color: var(--blue);
+  background: #fff;
+}
+input::placeholder,
+textarea::placeholder {
+  color: #616e83;
+}
+textarea {
+  resize: vertical;
+}
+input[type='checkbox'],
+input[type='radio'] {
+  margin: 0;
+  flex-shrink: 0;
+  width: 1.2rem;
+  height: 1.2rem;
+}
+.choices,
+.segments {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.choices button,
+.segments button {
+  font-weight: 580;
+  font-size: 0.94rem;
+  border: 1px solid #cdd7e6;
+  min-height: 45px;
+  padding: 7px 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: 10px;
+  background: white;
+}
+.choices button[aria-pressed='true'],
+.segments button[aria-pressed='true'] {
+  background: var(--pale);
+  border-color: var(--blue);
+  color: var(--deep);
+}
+.choices button:hover,
+.segments button:hover {
+  border-color: var(--blue);
+}
+.segments {
+  gap: 6px;
+}
+.segments button {
+  text-transform: capitalize;
+  font-size: 0.88rem;
+  padding: 7px 9px;
+  flex: 1 0 auto;
+  border-radius: 9px;
+}
+.hint,
+.found p,
+.found small {
+  font-size: 0.88rem;
+  color: var(--sub);
+  line-height: 1.5;
+}
+.hint svg {
+  margin-right: 6px;
+}
+.hint a {
+  color: var(--blue);
+  text-decoration: underline;
+}
+.local {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+.found label {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+  font-weight: 400;
+}
+.found small {
+  display: block;
+  margin-top: 4px;
+}
+.found input {
+  margin-top: 2px;
+}
+.drop {
+  border: 1px dashed #99acce;
+  border-radius: 14px;
+  display: grid;
+  justify-items: center;
+  background: var(--faint);
+  padding: 30px 18px;
+  gap: 10px;
+}
+.drop svg {
+  width: 32px;
+  height: 32px;
+  color: var(--blue);
+}
+.drop:hover,
+.drop.over {
+  border-color: var(--blue);
+  background: var(--pale);
+}
+.drop span {
+  color: var(--sub);
+  font-size: 0.9rem;
+}
+.resume-entry .between {
+  margin-bottom: -14px;
+}
+@media (max-width: 990px) {
+  .sheet {
+    padding: 22px;
+  }
+  .setup-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+  }
+}
+@media (max-width: 760px) {
+  .setup-grid {
+    grid-template-columns: 1fr;
+  }
+  .setup-title {
+    gap: 8px;
+    margin-bottom: 18px;
+  }
+  .setup-title img {
+    width: 66px;
+    margin: 0;
+  }
+  .setup-title h1 {
+    font-size: 1.75rem;
+  }
+  .choices button {
+    font-size: 0.89rem;
+  }
+  .setup-title .lede {
+    font-size: 0.93rem;
+  }
+  .sheet {
+    padding: 20px;
+  }
+  .options,
+  .settings {
+    gap: 18px;
+  }
+}
+@media (max-width: 380px) {
+  .setup-title img {
+    display: none;
+  }
+  .segments button {
+    font-size: 0.82rem;
+    padding-inline: 7px;
+  }
+}

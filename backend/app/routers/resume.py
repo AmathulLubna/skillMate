@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+import re
+
+from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
+from starlette.concurrency import run_in_threadpool
 
 from ..schemas import ExtractedSkill, ResumeExtractResponse
 from ..services.assessment_agent import extract_skills_from_resume_text
@@ -12,21 +15,24 @@ router = APIRouter(prefix="/api/resume", tags=["resume"])
 
 @router.post("/extract", response_model=ResumeExtractResponse)
 async def extract_resume_skills(
+    response: Response,
     file: UploadFile | None = File(default=None),
     resume_text: str | None = Form(default=None),
 ) -> ResumeExtractResponse:
+    response.headers["Cache-Control"] = "private, no-store"
     filename = "pasted-resume.txt"
     extracted_text = ""
 
     if file is not None and file.filename:
         filename = file.filename
-        raw = await file.read()
-        if len(raw) > 8 * 1024 * 1024:
+        limit = 8 * 1024 * 1024
+        raw = await file.read(limit + 1)
+        if len(raw) > limit:
             raise HTTPException(status_code=400, detail="File exceeds 8 MB limit.")
         lower_name = filename.lower()
         if lower_name.endswith(".pdf"):
             try:
-                extracted_text = extract_text_from_pdf_bytes(raw)
+                extracted_text = await run_in_threadpool(extract_text_from_pdf_bytes, raw)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
         elif lower_name.endswith((".txt", ".md")):
@@ -51,27 +57,41 @@ async def extract_resume_skills(
         )
 
     try:
-        ai_result = extract_skills_from_resume_text(extracted_text)
+        ai_result = await run_in_threadpool(extract_skills_from_resume_text, extracted_text)
     except AIConfigurationError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(
             status_code=502,
-            detail=f"Gemini skill extraction failed: {exc}",
+            detail="The AI could not extract your skills. Try again or choose a skill manually.",
         ) from exc
+
+    # Model-generated quotes occasionally paraphrase the source or contain
+    # duplicate skill names. Keep only excerpts the student can actually verify.
+    source = " ".join(extracted_text.split())
+    distinct: dict[str, ExtractedSkill] = {}
+    for item in ai_result.skills:
+        name = " ".join(item.name.split())
+        if not name or len(name) > 160:
+            continue
+        key = name.casefold()
+        if key in distinct and distinct[key].confidence >= item.confidence:
+            continue
+        quote = " ".join(item.evidence.split()).strip('"“”')
+        for excerpt in (quote, name):
+            if not excerpt or len(excerpt) > 240:
+                continue
+            match = re.search(r"(?<!\w)" + re.escape(excerpt) + r"(?!\w)", source, re.IGNORECASE)
+            if match:
+                distinct[key] = ExtractedSkill(
+                    name=name, category=item.category, confidence=item.confidence, evidence=match.group()
+                )
+                break
 
     return ResumeExtractResponse(
         filename=filename,
         text_length=len(extracted_text),
         summary=ai_result.summary,
-        skills=[
-            ExtractedSkill(
-                name=s.name,
-                category=s.category,
-                confidence=s.confidence,
-                evidence=s.evidence,
-            )
-            for s in ai_result.skills
-        ],
+        skills=list(distinct.values())[:14],
         agent_note=ai_result.agent_note,
     )

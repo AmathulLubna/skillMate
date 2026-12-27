@@ -1,645 +1,537 @@
-import React, { useMemo, useRef, useState } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { motion } from 'framer-motion'
 import {
-  ArrowLeft,
   ArrowRight,
-  Briefcase,
   Check,
-  Clock,
-  Code2,
-  FileText,
+  ChevronRight,
   FileUp,
-  Layers,
-  Loader2,
-  Sparkles,
-  Upload,
+  LoaderCircle,
+  RotateCw,
+  ScanText,
+  ShieldCheck,
+  Timer,
+  WifiOff,
 } from 'lucide-react'
-import { api, ApiError } from '../lib/api'
-import { EvaluatingOverlay } from '../components/EvaluatingOverlay'
-import { StatusBanner } from '../components/StatusBanner'
-import { Tilt3DCard } from '../components/Tilt3DCard'
-import { NeuralCore3D } from '../components/NeuralCore3D'
-import type {
-  AssessmentMode,
-  Difficulty,
-  ExtractedSkill,
-  HealthResponse,
-  ResumeExtractResponse,
-} from '../lib/types'
+import { Alert, Back, message, modes, Segments } from '../components/Common'
+import { api, standalone } from '../lib/api'
+import { practice, practiceTopics } from '../lib/practice'
+import type { AssessmentMode, Difficulty, HealthResponse, ResumeExtractResponse } from '../lib/types'
+import './setup.css'
 
-interface InputPageProps {
-  health: HealthResponse | null
+const localRoles: Record<string, string[]> = {
+  'Data Analyst': ['SQL', 'Python'],
+  'Frontend Developer': ['JavaScript'],
+  'Backend Engineer': ['Python', 'SQL', 'JavaScript'],
+  'AI Engineer': ['Python', 'SQL'],
+  'Full Stack Developer': ['JavaScript', 'SQL', 'Python'],
+  'Data Engineer': ['SQL', 'Python'],
 }
-
-const POPULAR_SKILLS = [
+const suggestions = [
   'Python',
+  'JavaScript',
+  'SQL',
   'Java',
   'C++',
-  'SQL',
-  'Data Structures and Algorithms',
+  'Data structures',
   'HTML/CSS',
-  'JavaScript',
   'React',
-  'Machine Learning',
+  'Machine learning',
   'DBMS',
-  'Operating Systems',
-  'Computer Networks',
+  'Operating systems',
+  'Networks',
 ]
+const sample =
+  'Built an analytics dashboard with JavaScript. Used Python to clean sales records and SQL joins to create weekly reports.'
+const labels = {
+  skill: 'Which skill do you want to test?',
+  career: 'What role are you preparing for?',
+  resume: 'Which skills are on your résumé?',
+}
+const levels = ['beginner', 'intermediate', 'advanced'] as const
 
-const POPULAR_ROLES = [
-  'Python Developer',
-  'Full Stack Developer',
-  'Data Analyst',
-  'AI Engineer',
-  'Software Developer',
-  'Backend Engineer',
-  'Frontend Developer',
-  'Machine Learning Engineer',
-]
-
-const DIFFICULTIES: Array<{ value: Difficulty; label: string; desc: string }> = [
-  { value: 'beginner', label: 'Beginner', desc: 'Core fundamentals & mental models' },
-  { value: 'intermediate', label: 'Intermediate', desc: 'Applied reasoning & edge cases' },
-  { value: 'advanced', label: 'Advanced', desc: 'Architecture, trade-offs & deep bugs' },
-]
-
-export const InputPage: React.FC<InputPageProps> = ({ health }) => {
-  const { mode: rawMode } = useParams<{ mode: string }>()
-  const [searchParams] = useSearchParams()
-  const navigate = useNavigate()
-
-  const mode: AssessmentMode =
-    rawMode === 'career' || rawMode === 'resume' ? rawMode : 'skill'
-
-  const prefilledTarget = searchParams.get('target') || ''
-
-  const [target, setTarget] = useState(prefilledTarget)
-  const [studentName, setStudentName] = useState('')
-  const [difficulty, setDifficulty] = useState<Difficulty>('intermediate')
-  const [totalQuestions, setTotalQuestions] = useState(8)
-  const [timerMinutes, setTimerMinutes] = useState<number | null>(15)
-
-  // Resume state
-  const fileInputRef = useRef<HTMLInputElement | null>(null)
-  const [resumeTab, setResumeTab] = useState<'upload' | 'paste'>('upload')
-  const [selectedFile, setSelectedFile] = useState<File | null>(null)
-  const [resumeText, setResumeText] = useState('')
-  const [dragActive, setDragActive] = useState(false)
-  const [extracting, setExtracting] = useState(false)
+export function InputPage({ health }: { health: HealthResponse | null | undefined }) {
+  const { mode: raw } = useParams()
+  const mode: AssessmentMode = raw === 'career' || raw === 'resume' ? raw : 'skill'
+  const [params] = useSearchParams()
+  const nav = useNavigate()
+  const quick = mode === 'skill' && params.get('quick') === '1'
+  const live = Boolean(health?.ai_configured && health?.langgraph_ready)
+  const [engine, setEngine] = useState<'AI' | 'Local' | null>(params.has('local') ? 'Local' : null)
+  const local = quick || engine === 'Local' || (!live && health !== undefined)
+  const checking = health === undefined && !local
+  const [topic, setTopic] = useState(params.get('target') || '')
+  const [subject, setSubject] = useState(() =>
+    Object.prototype.hasOwnProperty.call(localRoles, topic) ? localRoles[topic][0] : '',
+  )
+  const [name, setName] = useState('')
+  const [level, setLevel] = useState<Difficulty>('beginner')
+  const [length, setLength] = useState(8)
+  const [duration, setDuration] = useState(0)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [tab, setTab] = useState('Paste text')
+  const [text, setText] = useState('')
+  const [file, setFile] = useState<File | null>(null)
   const [extraction, setExtraction] = useState<ResumeExtractResponse | null>(null)
-  const [selectedSkills, setSelectedSkills] = useState<string[]>([])
-
-  const [starting, setStarting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const modeMeta = useMemo(() => {
-    if (mode === 'career') {
-      return {
-        icon: Briefcase,
-        badge: 'Career-Based Assessment',
-        title: 'What role are you preparing for?',
-        subtitle:
-          'Our LangGraph agent identifies the core technical skills for this role and generates a balanced diagnostic.',
-        placeholder: 'e.g. Full Stack Developer, AI Engineer, Data Analyst...',
-      }
-    }
-    if (mode === 'resume') {
-      return {
-        icon: FileText,
-        badge: 'Resume-Based Verification',
-        title: 'Verify the skills listed on your resume',
-        subtitle:
-          'Upload a PDF resume or paste its text. PyMuPDF + Gemini extract claimed technical skills so we can verify real mastery.',
-        placeholder: '',
-      }
-    }
-    return {
-      icon: Code2,
-      badge: 'Skill-Based Assessment',
-      title: 'Which skill would you like to evaluate?',
-      subtitle:
-        'Pick a core subject or enter any technical skill. Gemini maps it into weighted concepts and builds adaptive questions.',
-      placeholder: 'e.g. Python, SQL, System Design, FastAPI...',
-    }
-  }, [mode])
-
-  const Icon = modeMeta.icon
-
-  const handleExtractResume = async (fileOverride?: File) => {
-    const fileToUse = fileOverride ?? (resumeTab === 'upload' ? selectedFile : null)
-    const textToUse = resumeTab === 'paste' ? resumeText : ''
-    if (!fileToUse && !textToUse.trim()) {
-      setError('Please upload a PDF/TXT resume or paste resume text first.')
+  const [skills, setSkills] = useState<string[]>([])
+  const [hover, setHover] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  const count = quick ? 5 : local ? (length === 4 ? 4 : 5) : length
+  const difficulty = local && level === 'advanced' ? 'intermediate' : level
+  const isResume = mode === 'resume'
+  const isRole = mode === 'career'
+  const options = local
+    ? isRole
+      ? Object.keys(localRoles)
+      : practiceTopics
+    : isRole
+      ? [...Object.keys(localRoles), 'Software Developer', 'Machine Learning Engineer']
+      : suggestions
+  const roleSkills = Object.prototype.hasOwnProperty.call(localRoles, topic) ? localRoles[topic] : []
+  const target = local && (isResume || isRole) ? subject : topic.trim()
+  const label = quick ? 'Quick check' : local ? 'Local adaptive' : 'AI assessment'
+  const ready = isResume ? skills.length > 0 : topic.trim() && (!local || options.includes(topic))
+  const invalidate = () => {
+    setError('')
+    setSkills([])
+    setExtraction(null)
+    setSubject('')
+  }
+  const choose = (t: string) => {
+    setTopic(t)
+    setError('')
+    setSubject(localRoles[t]?.[0] ?? '')
+  }
+  const pick = (f?: File) => {
+    if (!f) return
+    invalidate()
+    setFile(null)
+    if (f.size > 8 * 1024 * 1024) {
+      setError('Choose a file under 8 MB.')
       return
     }
-    setError(null)
-    setExtracting(true)
-    try {
-      const res = await api.extractResume(fileToUse, textToUse)
-      setExtraction(res)
-      const topSkills = res.skills.slice(0, 6).map((s) => s.name)
-      setSelectedSkills(topSkills)
-      setTarget(`Resume Verification (${topSkills.slice(0, 3).join(', ')})`)
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to extract skills from resume.')
-    } finally {
-      setExtracting(false)
-    }
-  }
-
-  const toggleSkill = (name: string) => {
-    setSelectedSkills((prev) =>
-      prev.includes(name) ? prev.filter((s) => s !== name) : [...prev, name],
-    )
-  }
-
-  const handleFilePick = (file: File | undefined) => {
-    if (!file) return
-    setSelectedFile(file)
-    setExtraction(null)
-    setSelectedSkills([])
-    setError(null)
-  }
-
-  const handleStart = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setError(null)
-
-    if (mode === 'resume') {
-      if (selectedSkills.length === 0) {
-        setError('Extract skills from your resume and select at least one skill to verify.')
-        return
-      }
-    } else if (!target.trim()) {
+    if (!(local ? /\.(txt|md)$/i : /\.(pdf|txt|md)$/i).test(f.name)) {
       setError(
-        mode === 'skill'
-          ? 'Please select or enter a technical skill.'
-          : 'Please select or enter a target career role.',
+        local
+          ? 'Local checks read TXT or Markdown. You can also paste text from your PDF.'
+          : 'Choose a PDF, TXT or Markdown file.',
       )
       return
     }
-
-    setStarting(true)
+    setFile(f)
+  }
+  const extract = async () => {
+    invalidate()
+    setBusy('Finding skills…')
     try {
-      const session = await api.startAssessment({
-        mode,
-        target:
-          mode === 'resume'
-            ? `Resume Skill Verification`
-            : target.trim(),
-        student_name: studentName.trim() || undefined,
-        difficulty,
-        total_questions: totalQuestions,
-        timer_minutes: timerMinutes,
-        selected_skills: mode === 'resume' ? selectedSkills : [],
-        resume_filename: mode === 'resume' ? extraction?.filename : undefined,
-      })
-      navigate(`/assessment/${session.id}`, { state: { session } })
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not start assessment session.')
-      setStarting(false)
+      if (tab === 'Upload file' && !file) throw Error('Choose a file or paste résumé text first.')
+      const content = tab === 'Paste text' ? text.trim() : local ? await file!.text() : ''
+      if ((tab === 'Paste text' || local) && content.length < (local ? 2 : 25))
+        throw Error('Add more résumé text so we can find your skills.')
+      let data: ResumeExtractResponse
+      if (local) {
+        const matches = practiceTopics
+          .map((name) => {
+            const re =
+              name === 'JavaScript'
+                ? /\b(javascript|js|node\.js)\b/i
+                : name === 'SQL'
+                  ? /\b(sql|sqlite|postgresql|mysql)\b/i
+                  : /\bpython(?:3)?\b/i
+            const evidence = content
+              .split(/[\n·•]+|\.\s+/)
+              .find((line) => re.test(line))
+              ?.slice(0, 240)
+            return { name, category: '', confidence: 1, evidence: evidence || '' }
+          })
+          .filter((s) => s.evidence)
+        data = {
+          skills: matches,
+          filename: '',
+          summary: 'Choose one matching skill for this local check.',
+          text_length: content.length,
+          agent_note: '',
+        }
+      } else data = await api.extractResume(tab === 'Upload file' ? file : null, content)
+      if (!data.skills.length)
+        throw Error(
+          local
+            ? 'We couldn’t find Python, SQL or JavaScript. Try the example text or choose a skill directly.'
+            : 'We couldn’t find technical skills. Try a different section.',
+        )
+      setExtraction(data)
+      setSkills(data.skills.slice(0, local ? 1 : 6).map((s) => s.name))
+      setSubject(data.skills[0].name)
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      setBusy('')
     }
   }
-
-  const canStart =
-    mode === 'resume' ? selectedSkills.length > 0 : target.trim().length > 0
-
+  const start = async (e: FormEvent) => {
+    e.preventDefault()
+    if (busy || checking) return
+    if (!ready || (local && !target)) {
+      setError(
+        isResume
+          ? 'Find and select a skill to check.'
+          : 'Choose a ' + (isRole ? 'role and skill.' : 'skill to start.'),
+      )
+      return
+    }
+    setError('')
+    setBusy(local ? 'Starting…' : 'Planning your assessment…')
+    try {
+      const common = {
+        difficulty,
+        total_questions: count,
+        timer_minutes: duration || null,
+        student_name: name.trim() || undefined,
+      }
+      const session = local
+        ? await practice.startAssessment({ ...common, target, adaptive: !quick })
+        : await api.startAssessment({
+            ...common,
+            mode,
+            target: isResume ? 'Résumé skill verification' : target,
+            selected_skills: isResume ? skills : [],
+            resume_filename: extraction?.filename,
+          })
+      nav('/assessment/' + session.id)
+    } catch (err) {
+      setError(message(err))
+      setBusy('')
+    }
+  }
   return (
-    <div className="mx-auto max-w-5xl px-4 pb-16 pt-8 sm:px-6 lg:px-8 lg:pt-12">
-      {starting && (
-        <EvaluatingOverlay
-          title="Preparing Your Adaptive Assessment"
-          subtitle="LangGraph is decomposing concepts and generating Question 1"
-          steps={[
-            'Analyzing your target & mapping core concepts',
-            'Assigning balanced conceptual weights',
-            'Running adaptive question planner',
-            'Verifying originality with uniqueness gate',
-          ]}
-        />
-      )}
-
-      <Link
-        to="/select"
-        className="mb-6 inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 hover:text-white transition-colors"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" />
-        Back to assessment modes
-      </Link>
-
-      <StatusBanner health={health} error={error} />
-
-      <motion.div
-        initial={{ opacity: 0, y: 14 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-      >
-        <div className="mb-8 flex items-start gap-4">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-indigo-400/30 bg-indigo-500/15 text-indigo-300">
-            <Icon className="h-5 w-5" />
-          </div>
+    <div className="wrap section setup">
+      <Back />
+      <form onSubmit={start}>
+        <div className="setup-title">
           <div>
-            <div className="font-mono text-[11px] uppercase tracking-[0.14em] text-cyan-300">
-              {modeMeta.badge}
-            </div>
-            <h1 className="mt-1 font-display text-2xl font-bold tracking-[-0.025em] text-white sm:text-3xl">
-              {modeMeta.title}
-            </h1>
-            <p className="mt-1.5 text-sm text-slate-400">{modeMeta.subtitle}</p>
+            <h1>{quick ? 'Pick a practice topic' : labels[mode]}</h1>
+            <p className="lede">
+              {quick
+                ? 'Five fixed questions with explanations. Work at your own pace.'
+                : local
+                  ? isRole
+                    ? 'Pick a role, then test one skill at a time.'
+                    : isResume
+                      ? 'Find Python, SQL or JavaScript in your experience and test one at a time.'
+                      : 'Choose a topic. Each answer guides the next question.'
+                  : isResume
+                    ? 'Choose which of your listed skills you want the AI to check.'
+                    : isRole
+                      ? 'SkillMate maps the role to its core technical skills.'
+                      : 'Choose a suggestion or enter any technical topic.'}
+            </p>
           </div>
+          <img src={modes[mode].art} alt="" />
         </div>
-
-        {/* Live 3D Holographic Session Blueprint Pass */}
-        <Tilt3DCard
-          maxTilt={4}
-          glowColor={
-            difficulty === 'advanced'
-              ? 'rgba(244, 63, 94, 0.2)'
-              : difficulty === 'beginner'
-                ? 'rgba(16, 185, 129, 0.2)'
-                : 'rgba(34, 211, 238, 0.22)'
-          }
-          className="mb-6 rounded-2xl"
-        >
-          <div className="glass-panel holo-border flex flex-col items-start justify-between gap-4 rounded-2xl px-5 py-3.5 sm:flex-row sm:items-center">
-            <div className="flex items-center gap-3.5">
-              <div className="hidden sm:block">
-                <NeuralCore3D
-                  size={62}
-                  showRings={false}
-                  speed={difficulty === 'advanced' ? 1.8 : difficulty === 'beginner' ? 0.65 : 1.1}
-                  accent={
-                    difficulty === 'advanced'
-                      ? 'rose'
-                      : difficulty === 'beginner'
-                        ? 'emerald'
-                        : 'cyan'
-                  }
-                />
-              </div>
-              <div>
-                <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400">
-                  Live Session Blueprint · {mode}
-                </div>
-                <div className="mt-0.5 font-display text-sm font-bold text-white sm:text-base">
-                  {mode === 'resume'
-                    ? selectedSkills.length > 0
-                      ? `Verifying ${selectedSkills.slice(0, 3).join(', ')}${selectedSkills.length > 3 ? ` +${selectedSkills.length - 3}` : ''}`
-                      : 'Awaiting resume skill extraction'
-                    : target.trim() || `Select a ${mode === 'career' ? 'career role' : 'skill'} below`}
-                </div>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
-              <span className="rounded-lg border border-white/10 bg-black/30 px-2.5 py-1 capitalize text-slate-200">
-                {difficulty}
-              </span>
-              <span className="rounded-lg border border-indigo-400/25 bg-indigo-500/10 px-2.5 py-1 text-indigo-200">
-                {totalQuestions} Questions
-              </span>
-              <span className="rounded-lg border border-cyan-400/25 bg-cyan-500/10 px-2.5 py-1 text-cyan-200">
-                {timerMinutes ? `${timerMinutes}m Timer` : 'Untimed'}
-              </span>
-            </div>
+        {checking ? (
+          <div className="loader" role="status">
+            <LoaderCircle className="spin" />
+            Checking available assessments…
           </div>
-        </Tilt3DCard>
-
-        <form onSubmit={handleStart} className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* Left main input card */}
-          <div className="glass-panel rounded-3xl p-6 sm:p-7 lg:col-span-7">
-            {mode !== 'resume' ? (
-              <>
-                <label
-                  htmlFor="target-input"
-                  className="block text-xs font-semibold uppercase tracking-[0.1em] text-slate-300"
-                >
-                  {mode === 'skill' ? 'Target Technical Skill' : 'Desired Career Role'}
-                </label>
-                <input
-                  id="target-input"
-                  type="text"
-                  value={target}
-                  onChange={(e) => setTarget(e.target.value)}
-                  placeholder={modeMeta.placeholder}
-                  className="mt-2.5 w-full rounded-xl border border-white/10 bg-black/40 px-4 py-3.5 text-sm text-white placeholder-slate-500 outline-none transition-all focus:border-indigo-400/60 focus:ring-2 focus:ring-indigo-500/20"
-                />
-
-                <div className="mt-5">
-                  <div className="mb-2.5 text-[11px] font-medium text-slate-400">
-                    Popular selections
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {(mode === 'skill' ? POPULAR_SKILLS : POPULAR_ROLES).map((item) => {
-                      const active = target.toLowerCase() === item.toLowerCase()
-                      return (
-                        <button
-                          key={item}
-                          type="button"
-                          onClick={() => setTarget(item)}
-                          className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-all ${
-                            active
-                              ? 'border-indigo-400/60 bg-indigo-500/20 text-indigo-100 shadow-[0_0_20px_-6px_rgba(99,102,241,0.7)]'
-                              : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:border-white/20 hover:text-white'
-                          }`}
-                        >
-                          {item}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              </>
-            ) : (
-              <div>
-                <div className="mb-4 flex items-center justify-between">
-                  <span className="text-xs font-semibold uppercase tracking-[0.1em] text-slate-300">
-                    Resume Input
-                  </span>
-                  <div className="inline-flex rounded-lg border border-white/[0.08] bg-black/30 p-0.5 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setResumeTab('upload')}
-                      className={`rounded-md px-3 py-1 font-medium transition-all ${
-                        resumeTab === 'upload'
-                          ? 'bg-white/[0.1] text-white'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      Upload PDF
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setResumeTab('paste')}
-                      className={`rounded-md px-3 py-1 font-medium transition-all ${
-                        resumeTab === 'paste'
-                          ? 'bg-white/[0.1] text-white'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      Paste Text
-                    </button>
-                  </div>
-                </div>
-
-                {resumeTab === 'upload' ? (
-                  <div
-                    onDragOver={(e) => {
-                      e.preventDefault()
-                      setDragActive(true)
+        ) : (
+          <fieldset disabled={!!busy} className="setup-grid">
+            <div className="sheet options">
+              {!quick && live && (
+                <div className="field">
+                  <Segments
+                    label="Assessment engine"
+                    values={['AI', 'Local'] as const}
+                    value={local ? 'Local' : 'AI'}
+                    onChange={(v) => {
+                      invalidate()
+                      setEngine(v)
+                      setFile(null)
+                      setTopic('')
+                      setLength(8)
                     }}
-                    onDragLeave={() => setDragActive(false)}
-                    onDrop={(e) => {
-                      e.preventDefault()
-                      setDragActive(false)
-                      handleFilePick(e.dataTransfer.files?.[0])
-                    }}
-                    onClick={() => fileInputRef.current?.click()}
-                    className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed px-6 py-9 text-center transition-all ${
-                      dragActive
-                        ? 'border-cyan-400 bg-cyan-500/10'
-                        : 'border-white/15 bg-black/25 hover:border-indigo-400/50 hover:bg-white/[0.02]'
-                    }`}
-                  >
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept=".pdf,.txt,.md"
-                      className="hidden"
-                      onChange={(e) => handleFilePick(e.target.files?.[0])}
-                    />
-                    <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-white/10 bg-white/[0.05] text-cyan-300">
-                      {selectedFile ? <FileUp className="h-5 w-5" /> : <Upload className="h-5 w-5" />}
-                    </div>
-                    {selectedFile ? (
-                      <>
-                        <div className="text-sm font-semibold text-white">{selectedFile.name}</div>
-                        <div className="mt-1 text-xs text-slate-400">
-                          {(selectedFile.size / 1024).toFixed(1)} KB · Click to replace file
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="text-sm font-semibold text-slate-200">
-                          Drop your resume PDF here, or click to browse
-                        </div>
-                        <div className="mt-1 text-xs text-slate-500">
-                          Text-based PDF, TXT, or MD · Max 8 MB · Processed via PyMuPDF
-                        </div>
-                      </>
-                    )}
-                  </div>
-                ) : (
-                  <textarea
-                    rows={6}
-                    value={resumeText}
-                    onChange={(e) => setResumeText(e.target.value)}
-                    placeholder="Paste your technical skills, projects, and experience from your resume..."
-                    className="w-full rounded-2xl border border-white/10 bg-black/40 p-4 text-sm text-white placeholder-slate-500 outline-none focus:border-indigo-400/60 focus:ring-2 focus:ring-indigo-500/20"
                   />
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => handleExtractResume()}
-                  disabled={
-                    extracting ||
-                    (resumeTab === 'upload' ? !selectedFile : resumeText.trim().length < 25)
-                  }
-                  className="btn-secondary mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-cyan-200 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  {extracting ? (
+                </div>
+              )}
+              {isResume ? (
+                <div className="resume-entry">
+                  <Segments
+                    label="Résumé input"
+                    values={['Paste text', 'Upload file']}
+                    value={tab}
+                    onChange={(v) => {
+                      invalidate()
+                      setTab(v)
+                    }}
+                  />
+                  {tab === 'Paste text' ? (
                     <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Extracting skills with Gemini...
+                      <div className="between">
+                        <label htmlFor="cv">Résumé text</label>
+                        <button
+                          className="plain"
+                          type="button"
+                          onClick={() => {
+                            invalidate()
+                            setText(sample)
+                          }}
+                        >
+                          Use example
+                        </button>
+                      </div>
+                      <textarea
+                        id="cv"
+                        rows={5}
+                        value={text}
+                        maxLength={18000}
+                        placeholder="Paste your project or experience section…"
+                        onChange={(e) => {
+                          invalidate()
+                          setText(e.target.value)
+                        }}
+                      />
                     </>
                   ) : (
                     <>
-                      <Sparkles className="h-4 w-4" />
-                      Extract Technical Skills
+                      <input
+                        hidden
+                        ref={input}
+                        aria-label="Upload résumé"
+                        type="file"
+                        accept={local ? '.txt,.md' : '.pdf,.txt,.md'}
+                        onChange={(e) => {
+                          pick(e.target.files?.[0])
+                          e.target.value = ''
+                        }}
+                      />
+                      <button
+                        className={'drop' + (hover ? ' over' : '')}
+                        type="button"
+                        onDragOver={(e) => {
+                          e.preventDefault()
+                          setHover(true)
+                        }}
+                        onDragLeave={() => setHover(false)}
+                        onDrop={(e) => {
+                          e.preventDefault()
+                          setHover(false)
+                          pick(e.dataTransfer.files?.[0])
+                        }}
+                        onClick={() => input.current?.click()}
+                      >
+                        <FileUp />
+                        <strong>{file ? file.name : 'Drop your résumé or choose a file'}</strong>
+                        <span>{local ? 'TXT or Markdown' : 'PDF, TXT or Markdown'} · Up to 8 MB</span>
+                      </button>
                     </>
                   )}
-                </button>
-
-                {extraction && (
-                  <div className="mt-5 rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.04] p-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-[11px] uppercase tracking-[0.12em] text-emerald-300">
-                        {extraction.skills.length} Skills Extracted
-                      </span>
-                      <span className="text-[11px] text-slate-400">
-                        {selectedSkills.length} selected for verification
-                      </span>
+                  <p className="hint">
+                    <ShieldCheck />
+                    {local
+                      ? 'Text matching runs in this browser.'
+                      : 'Text is sent to Gemini. Remove contact details before sharing.'}
+                  </p>
+                  {!extraction ? (
+                    <button className="btn secondary" type="button" onClick={extract}>
+                      <ScanText />
+                      {busy || 'Find skills'}
+                    </button>
+                  ) : (
+                    <div className="found" aria-live="polite">
+                      <h3>Skills found</h3>
+                      <p>{extraction.summary}</p>
+                      {extraction.skills.map((s) => (
+                        <label key={s.name}>
+                          <input
+                            type={local ? 'radio' : 'checkbox'}
+                            name="skills"
+                            checked={skills.includes(s.name)}
+                            onChange={() => {
+                              setError('')
+                              setSubject(s.name)
+                              setSkills(
+                                local
+                                  ? [s.name]
+                                  : skills.includes(s.name)
+                                    ? skills.filter((x) => x !== s.name)
+                                    : [...skills, s.name],
+                              )
+                            }}
+                          />
+                          <span>
+                            <b>{s.name}</b>
+                            {!local && ' · ' + s.category}
+                            <small>{s.evidence}</small>
+                          </span>
+                        </label>
+                      ))}
                     </div>
-                    <p className="mt-1.5 text-xs text-slate-400">{extraction.summary}</p>
-
-                    <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      {extraction.skills.map((skill: ExtractedSkill) => {
-                        const checked = selectedSkills.includes(skill.name)
-                        return (
-                          <button
-                            key={skill.name}
-                            type="button"
-                            onClick={() => toggleSkill(skill.name)}
-                            className={`flex items-start gap-2.5 rounded-xl border p-2.5 text-left transition-all ${
-                              checked
-                                ? 'border-emerald-400/45 bg-emerald-500/12 text-white'
-                                : 'border-white/[0.07] bg-black/25 text-slate-300 hover:border-white/20'
-                            }`}
-                          >
-                            <div
-                              className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-                                checked
-                                  ? 'border-emerald-400 bg-emerald-500 text-slate-950'
-                                  : 'border-white/20'
-                              }`}
-                            >
-                              {checked && <Check className="h-3 w-3" strokeWidth={3} />}
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-1">
-                                <span className="truncate text-xs font-semibold">{skill.name}</span>
-                                <span className="font-mono text-[10px] text-slate-400">
-                                  {Math.round(skill.confidence * 100)}%
-                                </span>
-                              </div>
-                              <div className="truncate text-[10px] text-slate-400">
-                                {skill.category} · {skill.evidence}
-                              </div>
-                            </div>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="mt-6 border-t border-white/[0.06] pt-5">
-              <label
-                htmlFor="student-name"
-                className="block text-xs font-medium text-slate-400"
-              >
-                Your name <span className="text-slate-600">(optional, shown on report)</span>
-              </label>
-              <input
-                id="student-name"
-                type="text"
-                value={studentName}
-                onChange={(e) => setStudentName(e.target.value)}
-                placeholder="e.g. Aarav Sharma"
-                className="mt-2 w-full rounded-xl border border-white/10 bg-black/30 px-4 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-indigo-400/60"
-              />
-            </div>
-          </div>
-
-          {/* Right session config */}
-          <div className="glass-panel flex flex-col justify-between rounded-3xl p-6 sm:p-7 lg:col-span-5">
-            <div className="space-y-6">
-              <div>
-                <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.1em] text-slate-300">
-                  <Layers className="h-3.5 w-3.5 text-indigo-300" />
-                  Starting Difficulty
+                  )}
                 </div>
-                <div className="space-y-2">
-                  {DIFFICULTIES.map((d) => {
-                    const active = difficulty === d.value
-                    return (
+              ) : (
+                <>
+                  {!local && (
+                    <div className="field">
+                      <label htmlFor="target">{isRole ? 'Target role' : 'Technical skill'}</label>
+                      <input
+                        id="target"
+                        type="text"
+                        value={topic}
+                        maxLength={160}
+                        placeholder={isRole ? 'e.g. Data Scientist' : 'e.g. Python, SQL, System design'}
+                        onChange={(e) => choose(e.target.value)}
+                      />
+                    </div>
+                  )}
+                  <h2>{local ? (isRole ? 'Target role' : 'Choose a skill') : 'Popular choices'}</h2>
+                  <div className="choices">
+                    {options.map((t) => (
                       <button
-                        key={d.value}
                         type="button"
-                        onClick={() => setDifficulty(d.value)}
-                        className={`flex w-full items-center justify-between rounded-xl border px-3.5 py-2.5 text-left transition-all ${
-                          active
-                            ? 'border-indigo-400/50 bg-indigo-500/15 text-white'
-                            : 'border-white/[0.07] bg-white/[0.02] text-slate-300 hover:border-white/20'
-                        }`}
+                        key={t}
+                        aria-pressed={topic === t}
+                        onClick={() => choose(t)}
                       >
-                        <div>
-                          <div className="text-xs font-semibold">{d.label}</div>
-                          <div className="text-[11px] text-slate-400">{d.desc}</div>
-                        </div>
-                        <div
-                          className={`h-2.5 w-2.5 rounded-full ${
-                            active ? 'bg-cyan-400 shadow-[0_0_10px_#22d3ee]' : 'bg-white/10'
-                          }`}
-                        />
+                        {topic === t && <Check />}
+                        {t}
                       </button>
-                    )
-                  })}
+                    ))}
+                  </div>
+                  {local && isRole && roleSkills.length > 0 && (
+                    <div className="field">
+                      <h2>Skill to check</h2>
+                      <div className="choices">
+                        {roleSkills.map((t) => (
+                          <button
+                            type="button"
+                            aria-pressed={subject === t}
+                            key={t}
+                            onClick={() => setSubject(t)}
+                          >
+                            {t}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+              {!quick && (
+                <div className="field">
+                  <label htmlFor="student">
+                    Name on report <span>(optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    autoComplete="given-name"
+                    id="student"
+                    value={name}
+                    maxLength={80}
+                    placeholder="First name"
+                    onChange={(e) => setName(e.target.value)}
+                  />
                 </div>
-                <p className="mt-2 text-[11px] text-slate-500">
-                  Difficulty adapts automatically after each answer.
+              )}
+              {local && !quick && (
+                <p className="hint local">
+                  <WifiOff />
+                  {standalone ? 'Portable edition. ' : !live ? 'AI service unavailable. ' : ''}Local
+                  rules select follow-up questions from a practice bank.{' '}
+                  <Link to="/how">Learn more</Link>
+                  {!standalone && !live && (
+                    <button type="button" className="plain" onClick={() => window.location.reload()}>
+                      Check AI connection <RotateCw />
+                    </button>
+                  )}
                 </p>
-              </div>
-
-              <div>
-                <div className="mb-2.5 flex items-center justify-between text-xs">
-                  <span className="font-semibold uppercase tracking-[0.1em] text-slate-300">
-                    Questions
-                  </span>
-                  <span className="font-mono text-cyan-300">{totalQuestions} adaptive</span>
-                </div>
-                <div className="grid grid-cols-4 gap-2">
-                  {[6, 8, 10, 12].map((count) => (
-                    <button
-                      key={count}
-                      type="button"
-                      onClick={() => setTotalQuestions(count)}
-                      className={`rounded-xl border py-2 font-mono text-xs font-semibold transition-all ${
-                        totalQuestions === count
-                          ? 'border-indigo-400/60 bg-indigo-500/20 text-white'
-                          : 'border-white/[0.08] bg-white/[0.02] text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {count}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.1em] text-slate-300">
-                  <Clock className="h-3.5 w-3.5 text-cyan-300" />
-                  Optional Timer
-                </div>
-                <div className="grid grid-cols-5 gap-1.5">
-                  {[
-                    { label: 'Off', val: null },
-                    { label: '10m', val: 10 },
-                    { label: '15m', val: 15 },
-                    { label: '20m', val: 20 },
-                    { label: '30m', val: 30 },
-                  ].map((opt) => (
-                    <button
-                      key={opt.label}
-                      type="button"
-                      onClick={() => setTimerMinutes(opt.val)}
-                      className={`rounded-xl border py-2 font-mono text-[11px] font-medium transition-all ${
-                        timerMinutes === opt.val
-                          ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-200'
-                          : 'border-white/[0.08] bg-white/[0.02] text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              )}
             </div>
-
-            <button
-              type="submit"
-              disabled={!canStart || starting}
-              className="btn-primary mt-8 inline-flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Launch AI Assessment
-              <ArrowRight className="h-4 w-4" />
-            </button>
-          </div>
-        </form>
-      </motion.div>
+            <div className="sheet settings">
+              <h2>{label}</h2>
+              {quick ? (
+                <p>
+                  Five questions · No timer
+                  <br />
+                  Saved in this browser
+                </p>
+              ) : (
+                <>
+                  <div className="field">
+                    <h3>Starting level</h3>
+                    <Segments
+                      label="Starting level"
+                      values={local ? levels.slice(0, 2) : levels}
+                      value={difficulty}
+                      onChange={setLevel}
+                    />
+                  </div>
+                  <div className="field">
+                    <h3>Questions</h3>
+                    <Segments
+                      label="Questions"
+                      values={local ? [4, 5] : [4, 6, 8, 10, 12, 15]}
+                      value={count}
+                      onChange={setLength}
+                    />
+                  </div>
+                  <div className="field">
+                    <h3>
+                      <Timer /> Timer
+                    </h3>
+                    <Segments
+                      label="Timer"
+                      values={[0, 10, 15, 20, 30]}
+                      format={(n) => (n ? n + 'm' : 'Off')}
+                      value={duration}
+                      onChange={setDuration}
+                    />
+                    {duration > 0 && (
+                      <p className="hint">
+                        Submits automatically after {duration} minutes, including time away.
+                      </p>
+                    )}
+                  </div>
+                </>
+              )}
+              {error && <Alert>{error}</Alert>}
+              <button type="submit" className="btn primary">
+                {busy ? (
+                  <>
+                    <LoaderCircle className="spin" />
+                    {busy}
+                  </>
+                ) : (
+                  <>
+                    {quick ? 'Start quick check' : 'Begin assessment'} <ArrowRight />
+                  </>
+                )}
+              </button>
+              {busy && !local && (
+                <p role="status" className="hint">
+                  Gemini may take a moment. Keep this page open.
+                </p>
+              )}
+              {!local && error && (
+                <button
+                  type="button"
+                  className="plain"
+                  onClick={() => {
+                    invalidate()
+                    setTopic('')
+                    setFile(null)
+                    setEngine('Local')
+                  }}
+                >
+                  <RotateCw />
+                  Try local practice
+                </button>
+              )}
+            </div>
+          </fieldset>
+        )}
+      </form>
+      <Link className="plain" to="/how">
+        How scoring works <ChevronRight />
+      </Link>
     </div>
   )
 }

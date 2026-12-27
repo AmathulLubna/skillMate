@@ -1,0 +1,282 @@
+dialog:has(.retry) {
+  width: min(604px, calc(100% - 26px));
+  overscroll-behavior: contain;
+}
+.retry h3 {
+  font-size: 1.2rem;
+  line-height: 1.35;
+  margin-bottom: 14px;
+}
+.retry h3:focus,
+.retry-feedback:focus {
+  outline: none;
+}
+.retry-track {
+  display: flex;
+  gap: 5px;
+  margin: 12px 0 20px;
+}
+.retry-track i {
+  height: 5px;
+  background: var(--line);
+  flex: 1;
+  border-radius: 6px;
+}
+.retry-track .current {
+  background: var(--blue);
+}
+.retry-track .right {
+  background: var(--green);
+}
+.retry-track .wrong {
+  background: #d66d2e;
+}
+.retry pre {
+  font-size: 0.89rem;
+  margin-bottom: 15px;
+}
+.retry-options {
+  display: grid;
+  gap: 8px;
+}
+.retry-options legend {
+  padding: 0;
+  margin-bottom: 8px;
+  font-size: 0.9rem;
+  color: var(--sub);
+}
+.retry-options label {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  border: 1px solid #bdcce1;
+  min-height: 46px;
+  line-height: 1.4;
+  padding: 10px 14px;
+  border-radius: 10px;
+}
+.retry-options label span {
+  min-width: 0;
+  white-space: pre-wrap;
+}
+.retry-options:not(:disabled) label:hover,
+.retry-options:not(:disabled) label:has(:checked) {
+  border-color: var(--blue);
+  background: var(--pale);
+}
+.retry-options label.key {
+  color: var(--green);
+  background: #e8f8f1;
+  border-color: #96ceba;
+}
+.retry-options label.miss {
+  color: var(--red);
+  background: #fff0eb;
+  border-color: #eca594;
+}
+.retry-options:disabled label {
+  cursor: default;
+}
+.retry-options small {
+  font-weight: 650;
+  margin-left: auto;
+  flex: none;
+}
+.retry-feedback {
+  margin-top: 18px;
+}
+.retry-feedback b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.retry-feedback p {
+  margin: 6px 0 0;
+  line-height: 1.5;
+}
+.retry-action {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  margin-top: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.retry-action small {
+  max-width: 28ch;
+  color: var(--sub);
+}
+.retry-action .btn {
+  flex: none;
+}
+.retry-action .primary:disabled {
+  background: #526380;
+  opacity: 1;
+  box-shadow: none;
+}
+.retry-finish h3 {
+  font-size: 1.75rem;
+  color: var(--blue);
+}
+.retry-finish ul {
+  padding: 0;
+  list-style: none;
+}
+.retry-finish li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+}
+.retry-finish .actions {
+  justify-content: space-between;
+}
+.outlook-actions {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+.outlook-actions .plain {
+  margin: 0;
+}
+.outlook-actions .btn {
+  min-height: 44px;
+  font-size: 0.92rem;
+  padding: 0 16px;
+}
+.report .outcome {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.report .outcome::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--summit) right bottom/auto 100% no-repeat;
+  mask-image: linear-gradient(90deg, transparent 66%, #0002 81%, #0008);
+}
+.report .outlook {
+  max-width: min(60ch, 65%);
+}
+@media (max-width: 760px) {
+  .report .outlook {
+    max-width: 100%;
+  }
+  .report .outcome::before {
+    background-size: auto 100px;
+    background-position: right -30px top;
+    mask-image: linear-gradient(transparent, #0002 15%, transparent 100px);
+  }
+  .outlook-actions {
+    column-gap: 14px;
+    row-gap: 2px;
+  }
+  .outlook-actions .btn {
+    padding-inline: 10px;
+    font-size: 0.86rem;
+  }
+  .outlook-actions .plain {
+    font-size: 0.85rem;
+  }
+}
+@media (max-width: 510px) {
+  .retry-action {
+    flex-direction: column-reverse;
+    gap: 9px;
+  }
+  .retry-action small {
+    max-width: none;
+    text-align: center;
+  }
+  .retry-action .btn {
+    width: 100%;
+  }
+  .retry-options label {
+    padding: 10px;
+    column-gap: 8px;
+    row-gap: 5px;
+    flex-wrap: wrap;
+    font-size: 0.92rem;
+  }
+  .retry-options label span {
+    flex: 1 0 77%;
+  }
+  .retry-options small {
+    margin-left: 26px;
+  }
+  .retry-finish .actions {
+    gap: 6px;
+  }
+  .retry-finish .btn {
+    padding-inline: 12px;
+  }
+}
+@media print {
+  .outlook-actions,
+  .report .outcome::before {
+    display: none !important;
+  }
+}
+
+dialog:has(.retry) .modal > .between {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: white;
+  padding-block: 6px;
+}
+dialog:has(.retry) .modal {
+  padding-top: 10px;
+}
+.retry-options:disabled label.key {
+  color: var(--green);
+  background: #e8f8f1;
+  border-color: #96ceba;
+}
+.retry-options:disabled label.miss {
+  color: var(--red);
+  background: #fff0eb;
+  border-color: #eca594;
+}
+@media (max-width: 510px) {
+  .retry-options {
+    gap: 6px;
+  }
+  .retry-options label span {
+    flex: 1 1 auto;
+    max-width: calc(100% - 28px);
+  }
+  .retry-options small {
+    margin-left: auto;
+  }
+  .retry pre {
+    margin-bottom: 9px;
+  }
+  .retry h3 {
+    font-size: 1.1rem;
+    margin-bottom: 8px;
+  }
+  .retry-feedback p {
+    font-size: 0.93rem;
+    margin: 5px 0;
+  }
+  .retry-track {
+    margin: 4px 0 13px;
+  }
+  .retry-action {
+    margin-top: 10px;
+    padding-top: 12px;
+  }
+  .retry-action small {
+    font-size: 0.77rem;
+  }
+  .retry-finish .actions {
+    justify-content: space-between;
+  }
+}

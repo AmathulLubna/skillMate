@@ -1,0 +1,17 @@
+Dockerfile
+.git*
+.impeccable
+**/.env
+**/.env.*
+**/*.db
+**/*.sqlite*
+**/__pycache__
+**/*.pyc
+**/.venv
+**/.pytest_cache
+**/node_modules
+backend/data
+frontend/portable
+frontend/dist
+frontend/.tests-build
+frontend/*.tsbuildinfo

@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+from threading import Lock
+
 import pymupdf
+
+_parser_lock = Lock()
 
 
 def extract_text_from_pdf_bytes(file_bytes: bytes, max_chars: int = 18000) -> str:
@@ -8,20 +12,27 @@ def extract_text_from_pdf_bytes(file_bytes: bytes, max_chars: int = 18000) -> st
     if not file_bytes:
         raise ValueError("Uploaded PDF file is empty.")
 
+    pages: list[str] = []
     try:
-        doc = pymupdf.open(stream=file_bytes, filetype="pdf")
+        with _parser_lock, pymupdf.open(stream=file_bytes, filetype="pdf") as doc:
+            if doc.needs_pass:
+                raise ValueError("This PDF is password protected. Paste your resume text instead.")
+            if doc.page_count > 50:
+                raise ValueError("Choose a PDF with 50 pages or fewer, or paste your resume text.")
+            remaining = max_chars
+            for page in doc:
+                text = page.get_text("text").strip()[:remaining]
+                if text:
+                    pages.append(text)
+                    remaining -= len(text) + 2
+                    if remaining <= 0:
+                        break
+    except ValueError:
+        raise
     except Exception as exc:
-        raise ValueError("Could not open file as a valid PDF document.") from exc
+        raise ValueError("Could not read this PDF. Try a different file or paste the text.") from exc
 
-    try:
-        pages: list[str] = []
-        for page in doc:
-            text = page.get_text("text")
-            if text and text.strip():
-                pages.append(text.strip())
-        combined = "\n\n".join(pages).strip()
-    finally:
-        doc.close()
+    combined = "\n\n".join(pages).strip()
 
     if not combined:
         raise ValueError(

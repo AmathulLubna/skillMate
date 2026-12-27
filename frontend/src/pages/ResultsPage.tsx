@@ -1,788 +1,615 @@
-import React, { useEffect, useState } from 'react'
-import { Link, useLocation, useParams } from 'react-router-dom'
-import { motion } from 'framer-motion'
+import { useEffect, useRef, useState } from 'react'
+import { useLocation, useParams, Link } from 'react-router-dom'
 import {
-  AlertCircle,
-  AlertTriangle,
   ArrowRight,
-  CheckCircle2,
+  Check,
   ChevronDown,
-  ChevronUp,
-  GitBranch,
-  HelpCircle,
+  ChevronRight,
+  CircleCheck,
+  FileDown,
+  Flag,
   Info,
-  Loader2,
-  RotateCcw,
-  ShieldAlert,
-  Sparkles,
+  RotateCw,
+  Route,
   Target,
-  TrendingUp,
+  X,
 } from 'lucide-react'
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  PolarAngleAxis,
-  PolarGrid,
-  PolarRadiusAxis,
-  Radar,
-  RadarChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts'
-import { api, ApiError } from '../lib/api'
-import { Tilt3DCard } from '../components/Tilt3DCard'
-import { NeuralCore3D } from '../components/NeuralCore3D'
-import type { ConceptMetric, DiagnosticReport } from '../lib/types'
+import { api } from '../lib/api'
+import { isAdaptive, isPractice, practice, sampleReport } from '../lib/practice'
+import { Back, Code, dateText, Loader, message, Missing, modeOf, Segments } from '../components/Common'
+import type { ConceptMetric, DiagnosticReport, QuestionReviewItem } from '../lib/types'
+import summit from '../art/distance.webp'
+import './report.css'
+import { Retry } from '../components/Retry'
 
-function scoreColor(score: number | null): string {
-  if (score === null) return '#64748b'
-  if (score >= 80) return '#10b981'
-  if (score >= 50) return '#f59e0b'
-  return '#f43f5e'
-}
+const match = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+const bands = { weak: 'Revisit', partial: 'Developing', strong: 'Strong', not_tested: 'Untested' }
 
-export const ResultsPage: React.FC = () => {
-  const { id } = useParams<{ id: string }>()
-  const location = useLocation()
-  const initialReport = (location.state as { report?: DiagnosticReport } | null)?.report ?? null
-
-  const [report, setReport] = useState<DiagnosticReport | null>(initialReport)
-  const [loading, setLoading] = useState(!initialReport)
-  const [error, setError] = useState<string | null>(null)
-  const [expandedQ, setExpandedQ] = useState<Record<string, boolean>>({})
-  const [showTrace, setShowTrace] = useState(false)
-
+export function ResultsPage() {
+  const { id = '' } = useParams()
+  const { state } = useLocation()
+  const [report, set] = useState<DiagnosticReport | undefined>(
+    id === 'practice-sample'
+      ? sampleReport
+      : state?.report?.assessment_id === id
+        ? state.report
+        : undefined,
+  )
+  const [error, setError] = useState('')
   useEffect(() => {
-    if (!id) return
-    if (initialReport && initialReport.assessment_id === id) {
-      setLoading(false)
-      return
-    }
+    if (report) return
     let active = true
-    setLoading(true)
-    api
+    const service = isPractice(id) ? practice : api
+    service
       .getReport(id)
-      .then((res) => {
-        if (active) setReport(res)
+      .then((r) => {
+        if (active) set(r)
       })
-      .catch((err) => {
-        if (active) {
-          setError(err instanceof ApiError ? err.message : 'Unable to load diagnostic report.')
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false)
+      .catch((e) => {
+        if (active) setError(message(e))
       })
     return () => {
       active = false
     }
-  }, [id, initialReport])
+  }, [id, report])
+  if (error) return <Missing error={error} />
+  if (!report) return <Loader text="Opening your report…" />
+  return <Report r={report} />
+}
 
-  if (loading) {
-    return (
-      <div className="flex min-h-[70vh] flex-col items-center justify-center p-6 text-center">
-        <Loader2 className="h-8 w-8 animate-spin text-indigo-400" />
-        <p className="mt-4 text-sm text-slate-400">Loading diagnostic report...</p>
-      </div>
-    )
-  }
-
-  if (error || !report) {
-    return (
-      <div className="mx-auto max-w-lg px-4 py-20 text-center">
-        <div className="glass-panel rounded-3xl p-8">
-          <AlertCircle className="mx-auto h-8 w-8 text-rose-400" />
-          <h1 className="mt-4 font-display text-xl font-bold text-white">Report unavailable</h1>
-          <p className="mt-2 text-sm text-slate-400">{error || 'Diagnostic report not found.'}</p>
-          <Link
-            to="/select"
-            className="btn-primary mt-6 inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white"
-          >
-            Start New Assessment
-          </Link>
-        </div>
-      </div>
-    )
-  }
-
-  const testedMetrics = report.concept_metrics.filter((m) => m.score !== null)
-  const chartData = testedMetrics.map((m) => ({
-    concept: m.concept.length > 18 ? `${m.concept.slice(0, 17)}…` : m.concept,
-    fullConcept: m.concept,
-    score: m.score ?? 0,
-    sufficiency: m.sufficiency,
-  }))
-
-  const radius = 58
-  const circumference = 2 * Math.PI * radius
-  const dashOffset = circumference - (report.overall_score / 100) * circumference
-
-  const retakeUrl = `/configure/${report.mode}?target=${encodeURIComponent(report.target_label)}`
-
+function Radar({ data }: { data: ConceptMetric[] }) {
+  const [active, setActive] = useState(0)
+  const point = (i: number, n: number) => [
+    130 + n * Math.sin((2 * Math.PI * i) / data.length),
+    130 - n * Math.cos((2 * Math.PI * i) / data.length),
+  ]
+  const shape = (level?: number) =>
+    data.map((m, i) => point(i, level ?? m.score ?? 0).join(',')).join(' ')
   return (
-    <div className="mx-auto max-w-7xl px-4 pb-20 pt-8 sm:px-6 lg:px-8 lg:pt-12">
-      {/* Header Hero */}
-      <motion.div
-        initial={{ opacity: 0, y: 16 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="glass-panel rounded-3xl p-6 sm:p-8 lg:p-10"
-      >
-        <div className="flex flex-col justify-between gap-8 lg:flex-row lg:items-center">
-          <div className="max-w-2xl">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-full border border-indigo-400/30 bg-indigo-500/15 px-3 py-1 font-mono text-[11px] uppercase tracking-[0.1em] text-indigo-200">
-                {report.mode} Diagnostic
-              </span>
-              <span className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 font-mono text-[11px] text-slate-300">
-                {report.initial_difficulty} → {report.final_difficulty}
-              </span>
-              {report.student_name && (
-                <span className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-[11px] text-slate-300">
-                  {report.student_name}
-                </span>
-              )}
-            </div>
-
-            <h1 className="mt-4 font-display text-3xl font-extrabold tracking-[-0.03em] text-white sm:text-4xl">
-              {report.target_label}
-            </h1>
-            <p className="mt-2 inline-flex items-center gap-2 text-sm font-semibold text-cyan-300">
-              <Target className="h-4 w-4" />
-              {report.readiness_label}
-            </p>
-            <p className="mt-4 text-sm leading-relaxed text-slate-300 sm:text-[15px]">
-              {report.executive_summary}
-            </p>
-
-            <div className="mt-6 flex flex-wrap items-center gap-3">
-              <Link
-                to={retakeUrl}
-                className="btn-primary inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white"
+    <div className="radar">
+      <svg viewBox="0 0 260 260" aria-hidden="true">
+        {[25, 50, 75, 100].map((n) => (
+          <polygon key={n} points={shape(n)} stroke="#d0dced" strokeWidth={1} fill="none" />
+        ))}
+        {data.map((m, i) => {
+          const [x, y] = point(i, 100)
+          return <path key={i} d={'M130 130 L' + x + ' ' + y} stroke="#d0dced" strokeWidth={1} />
+        })}
+        <polygon
+          points={shape()}
+          fill="#254bea22"
+          stroke="var(--blue)"
+          strokeWidth={2.5}
+          strokeLinejoin="round"
+        />
+        {data.map((m, i) => {
+          const [x, y] = point(i, m.score ?? 0),
+            [a, b] = point(i, 118)
+          return (
+            <g key={i} onPointerEnter={() => setActive(i)}>
+              <circle
+                cx={x}
+                cy={y}
+                r={i === active ? 5 : 3.5}
+                fill={i === active ? '#f6752b' : 'var(--blue)'}
+              />
+              <text
+                x={a}
+                y={b}
+                fill="var(--ink)"
+                textAnchor="middle"
+                dominantBaseline="central"
+                fontSize="13"
               >
-                <RotateCcw className="h-4 w-4" />
-                Retake &amp; Track Progress
-              </Link>
-              <Link
-                to="/history"
-                className="btn-secondary inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-medium text-slate-200"
-              >
-                Assessment History
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </div>
-          </div>
+                {i + 1}
+              </text>
+            </g>
+          )
+        })}
+      </svg>
+      <div>
+        {data.map((m, i) => (
+          <button
+            key={i}
+            aria-pressed={active === i}
+            onClick={() => setActive(i)}
+            onFocus={() => setActive(i)}
+          >
+            <span>
+              {i + 1}. {m.concept}
+            </span>
+            <b>{m.score}%</b>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
 
-          {/* Score Ring with orbiting 3D Mastery Sphere */}
-          <div className="relative flex shrink-0 items-center gap-6 self-start rounded-2xl border border-white/[0.08] bg-black/30 p-5 lg:self-center">
-            <div className="relative flex h-36 w-36 items-center justify-center">
-              <div className="pointer-events-none absolute -inset-3 flex items-center justify-center opacity-75">
-                <NeuralCore3D
-                  size={168}
-                  showRings
-                  speed={0.95}
-                  accent={
-                    report.overall_score >= 80
-                      ? 'emerald'
-                      : report.overall_score >= 50
-                        ? 'amber'
-                        : 'rose'
-                  }
-                />
-              </div>
-              <svg className="relative z-10 h-36 w-36 -rotate-90" viewBox="0 0 140 140">
-                <circle
-                  cx="70"
-                  cy="70"
-                  r={radius}
-                  fill="none"
-                  stroke="rgba(255,255,255,0.08)"
-                  strokeWidth="10"
-                />
-                <circle
-                  cx="70"
-                  cy="70"
-                  r={radius}
-                  fill="none"
-                  stroke={scoreColor(report.overall_score)}
-                  strokeWidth="10"
-                  strokeLinecap="round"
-                  strokeDasharray={circumference}
-                  strokeDashoffset={dashOffset}
-                />
-              </svg>
-              <div className="absolute z-10 text-center drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]">
-                <div className="font-mono text-3xl font-bold text-white">
-                  {Math.round(report.overall_score)}%
-                </div>
-                <div className="text-[10px] uppercase tracking-[0.12em] text-slate-300">
-                  Weighted
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-3 text-xs">
-              <div>
-                <div className="text-slate-500">Answered</div>
-                <div className="font-mono text-sm font-semibold text-white">
-                  {report.answered_count} / {report.total_questions}
-                </div>
-              </div>
-              <div>
-                <div className="text-slate-500">Coverage</div>
-                <div className="font-mono text-sm font-semibold text-cyan-300">
-                  {Math.round(report.coverage_ratio * 100)}%
-                </div>
-              </div>
-              <div>
-                <div className="text-slate-500">Concepts</div>
-                <div className="font-mono text-sm font-semibold text-white">
-                  {report.concept_metrics.length}
-                </div>
-              </div>
-            </div>
-          </div>
+function Review({ q, number }: { q: QuestionReviewItem; number: number }) {
+  return (
+    <div className="evidence">
+      <div className="between">
+        <b>Question {number}</b>
+        <span className="meta">
+          {q.difficulty} · {q.answered ? q.score + '%' : 'Skipped'}
+        </span>
+      </div>
+      <h4>{q.prompt}</h4>
+      {q.code_snippet && <Code text={q.code_snippet} />}
+      {q.question_type === 'short_answer' ? (
+        <div className="response">
+          <b>Your answer</b>
+          <p>{q.short_answer_text || 'Skipped'}</p>
         </div>
-
-        {/* Transparent methodology bar */}
-        <div className="mt-7 flex items-start gap-2.5 rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-3 text-xs leading-relaxed text-slate-400">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-indigo-300" />
-          <span>
-            <strong className="text-slate-200">Transparent Evaluation:</strong>{' '}
-            {report.scoring_methodology}
-          </span>
-        </div>
-      </motion.div>
-
-      {/* Concept Visualizations */}
-      {chartData.length > 0 && (
-        <section className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="glass-panel rounded-3xl p-6 lg:col-span-7">
-            <h2 className="font-display text-lg font-bold text-white">Concept-Wise Performance</h2>
-            <p className="mt-1 text-xs text-slate-400">
-              Difficulty-weighted scores across evaluated concepts
-            </p>
-            <div className="mt-5 h-72 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData} layout="vertical" margin={{ left: 10, right: 20 }}>
-                  <CartesianGrid stroke="rgba(255,255,255,0.06)" horizontal={false} />
-                  <XAxis
-                    type="number"
-                    domain={[0, 100]}
-                    stroke="#64748b"
-                    fontSize={11}
-                    tickFormatter={(v) => `${v}%`}
-                  />
-                  <YAxis
-                    type="category"
-                    dataKey="concept"
-                    width={135}
-                    stroke="#94a3b8"
-                    fontSize={11}
-                  />
-                  <Tooltip
-                    cursor={{ fill: 'rgba(255,255,255,0.03)' }}
-                    contentStyle={{
-                      background: '#0b101e',
-                      border: '1px solid rgba(255,255,255,0.12)',
-                      borderRadius: '12px',
-                      fontSize: '12px',
-                      color: '#f1f5f9',
-                    }}
-                    formatter={(value: number) => [`${value}%`, 'Weighted Score']}
-                  />
-                  <Bar dataKey="score" radius={[0, 8, 8, 0]} barSize={20}>
-                    {chartData.map((entry, idx) => (
-                      <Cell key={idx} fill={scoreColor(entry.score)} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          <div className="glass-panel rounded-3xl p-6 lg:col-span-5">
-            <h2 className="font-display text-lg font-bold text-white">Mastery Shape</h2>
-            <p className="mt-1 text-xs text-slate-400">
-              Radar balance across tested technical dimensions
-            </p>
-            <div className="mt-5 h-72 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <RadarChart data={chartData}>
-                  <PolarGrid stroke="rgba(255,255,255,0.1)" />
-                  <PolarAngleAxis dataKey="concept" stroke="#94a3b8" fontSize={10} />
-                  <PolarRadiusAxis
-                    domain={[0, 100]}
-                    tick={false}
-                    axisLine={false}
-                  />
-                  <Radar
-                    name="Score"
-                    dataKey="score"
-                    stroke="#22d3ee"
-                    fill="#6366f1"
-                    fillOpacity={0.35}
-                    strokeWidth={2}
-                  />
-                </RadarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Concept Breakdown Cards */}
-      <section className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Tilt3DCard maxTilt={6} glowColor="rgba(16, 185, 129, 0.22)" lift={3} className="h-full rounded-2xl">
-          <div className="glass-panel holo-border h-full rounded-2xl border-emerald-500/20 p-5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
-              <CheckCircle2 className="h-4 w-4" />
-              Strongest Concepts
-            </div>
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {report.strongest_concepts.length > 0 ? (
-                report.strongest_concepts.map((c) => (
-                  <span key={c} className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-xs text-emerald-200">
-                    {c}
-                  </span>
-                ))
-              ) : (
-                <span className="text-xs text-slate-500">None ≥ 80% yet</span>
-              )}
-            </div>
-          </div>
-        </Tilt3DCard>
-
-        <Tilt3DCard maxTilt={6} glowColor="rgba(245, 158, 11, 0.22)" lift={3} className="h-full rounded-2xl">
-          <div className="glass-panel holo-border h-full rounded-2xl border-amber-500/20 p-5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
-              <TrendingUp className="h-4 w-4" />
-              Partially Understood
-            </div>
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {report.partial_concepts.length > 0 ? (
-                report.partial_concepts.map((c) => (
-                  <span key={c} className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200">
-                    {c}
-                  </span>
-                ))
-              ) : (
-                <span className="text-xs text-slate-500">None in 50–79% band</span>
-              )}
-            </div>
-          </div>
-        </Tilt3DCard>
-
-        <Tilt3DCard maxTilt={6} glowColor="rgba(244, 63, 94, 0.22)" lift={3} className="h-full rounded-2xl">
-          <div className="glass-panel holo-border h-full rounded-2xl border-rose-500/20 p-5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-rose-300">
-              <ShieldAlert className="h-4 w-4" />
-              Weakest / Gaps
-            </div>
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {report.weakest_concepts.length > 0 ? (
-                report.weakest_concepts.map((c) => (
-                  <span key={c} className="rounded-lg border border-rose-500/25 bg-rose-500/10 px-2.5 py-1 text-xs text-rose-200">
-                    {c}
-                  </span>
-                ))
-              ) : (
-                <span className="text-xs text-slate-500">No concepts below 50%</span>
-              )}
-            </div>
-          </div>
-        </Tilt3DCard>
-
-        <Tilt3DCard maxTilt={6} glowColor="rgba(148, 163, 184, 0.18)" lift={3} className="h-full rounded-2xl">
-          <div className="glass-panel holo-border h-full rounded-2xl p-5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
-              <HelpCircle className="h-4 w-4 text-slate-400" />
-              Limited / Untested
-            </div>
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {report.insufficient_evidence_concepts.length > 0 ? (
-                report.insufficient_evidence_concepts.map((c) => (
-                  <span key={c} className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-xs text-slate-300">
-                    {c}
-                  </span>
-                ))
-              ) : (
-                <span className="text-xs text-slate-500">All concepts sufficiently tested</span>
-              )}
-            </div>
-          </div>
-        </Tilt3DCard>
-      </section>
-
-      {/* Concept Evidence Table */}
-      <section className="mt-8 glass-panel rounded-3xl p-6">
-        <h2 className="font-display text-lg font-bold text-white">Detailed Concept Breakdown</h2>
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full min-w-[640px] text-left text-xs">
-            <thead>
-              <tr className="border-b border-white/[0.07] text-[11px] uppercase tracking-[0.08em] text-slate-400">
-                <th className="py-3 pr-4 font-medium">Concept</th>
-                <th className="py-3 px-4 font-medium">Score</th>
-                <th className="py-3 px-4 font-medium">Evidence</th>
-                <th className="py-3 pl-4 font-medium">Diagnostic Note</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/[0.05]">
-              {report.concept_metrics.map((m: ConceptMetric) => (
-                <tr key={m.concept} className="hover:bg-white/[0.02] transition-colors">
-                  <td className="py-3.5 pr-4">
-                    <div className="font-semibold text-white">{m.concept}</div>
-                    <div className="text-[11px] text-slate-500">{m.skill_name}</div>
-                  </td>
-                  <td className="py-3.5 px-4">
-                    {m.score !== null ? (
-                      <div className="flex items-center gap-2.5">
-                        <span
-                          className="w-10 font-mono text-sm font-bold"
-                          style={{ color: scoreColor(m.score) }}
-                        >
-                          {Math.round(m.score)}%
-                        </span>
-                        <div className="h-1.5 w-20 overflow-hidden rounded-full bg-white/[0.06]">
-                          <div
-                            className="h-full rounded-full"
-                            style={{
-                              width: `${m.score}%`,
-                              backgroundColor: scoreColor(m.score),
-                            }}
-                          />
-                        </div>
-                      </div>
-                    ) : (
-                      <span className="font-mono text-slate-500">Not tested</span>
-                    )}
-                  </td>
-                  <td className="py-3.5 px-4">
-                    <span
-                      className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] ${
-                        m.sufficiency === 'sufficient'
-                          ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300'
-                          : m.sufficiency === 'limited_evidence'
-                            ? 'border-amber-500/25 bg-amber-500/10 text-amber-300'
-                            : 'border-white/10 bg-white/[0.04] text-slate-400'
-                      }`}
-                    >
-                      {m.questions_tested}q · {m.sufficiency.replace('_', ' ')}
-                    </span>
-                  </td>
-                  <td className="py-3.5 pl-4 text-slate-400">{m.note}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      {/* Misconceptions & Knowledge Gaps */}
-      <section className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="glass-panel rounded-3xl p-6 lg:col-span-7">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 text-rose-400" />
-            <h2 className="font-display text-lg font-bold text-white">Misconceptions Identified</h2>
-          </div>
-          <div className="mt-4 space-y-3">
-            {report.misconceptions.length > 0 ? (
-              report.misconceptions.map((mc, i) => (
-                <div
-                  key={i}
-                  className="rounded-2xl border border-rose-500/20 bg-rose-500/[0.05] p-4"
-                >
-                  <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-rose-300">
-                    {mc.concept}
-                  </div>
-                  <div className="mt-1 text-sm font-semibold text-white">{mc.misconception}</div>
-                  <p className="mt-1.5 text-xs text-slate-400">
-                    <strong className="text-slate-300">Evidence:</strong> {mc.evidence}
-                  </p>
-                  <p className="mt-1.5 text-xs text-emerald-200">
-                    <strong className="text-emerald-300">Correct mental model:</strong> {mc.correction}
-                  </p>
-                </div>
-              ))
-            ) : (
-              <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.04] p-5 text-xs text-emerald-200">
-                No systematic misconceptions were detected from your evaluated answers.
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="glass-panel rounded-3xl p-6 lg:col-span-5">
-          <div className="flex items-center gap-2">
-            <Target className="h-4 w-4 text-amber-400" />
-            <h2 className="font-display text-lg font-bold text-white">Specific Knowledge Gaps</h2>
-          </div>
-          <ul className="mt-4 space-y-2.5">
-            {report.knowledge_gaps.length > 0 ? (
-              report.knowledge_gaps.map((gap, i) => (
-                <li
-                  key={i}
-                  className="flex items-start gap-2.5 rounded-xl border border-white/[0.06] bg-white/[0.025] px-3.5 py-2.5 text-xs leading-relaxed text-slate-200"
-                >
-                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
-                  <span>{gap}</span>
-                </li>
-              ))
-            ) : (
-              <li className="text-xs text-slate-400">
-                No critical knowledge gaps flagged in this session.
-              </li>
-            )}
-          </ul>
-        </div>
-      </section>
-
-      {/* Recommendations */}
-      <section className="mt-8 glass-panel rounded-3xl p-6">
-        <div className="flex items-center gap-2">
-          <Sparkles className="h-4 w-4 text-cyan-300" />
-          <h2 className="font-display text-lg font-bold text-white">Prioritized Improvement Plan</h2>
-        </div>
-        <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {report.recommendations.map((rec, i) => {
-            const priClass =
-              rec.priority === 'high'
-                ? 'border-rose-500/30 bg-rose-500/15 text-rose-300'
-                : rec.priority === 'medium'
-                  ? 'border-amber-500/30 bg-amber-500/15 text-amber-300'
-                  : 'border-cyan-500/30 bg-cyan-500/15 text-cyan-300'
-            const glow =
-              rec.priority === 'high'
-                ? 'rgba(244, 63, 94, 0.2)'
-                : rec.priority === 'medium'
-                  ? 'rgba(245, 158, 11, 0.18)'
-                  : 'rgba(34, 211, 238, 0.2)'
+      ) : (
+        <div className="solution">
+          {q.options.map((o) => {
+            const chosen = q.selected_option_ids.includes(o.id)
+            const correct = q.correct_option_ids.includes(o.id)
             return (
-              <Tilt3DCard key={i} maxTilt={6} glowColor={glow} lift={3} className="h-full rounded-2xl">
-                <div className="holo-border flex h-full flex-col rounded-2xl border border-white/[0.08] bg-white/[0.025] p-5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-300">
-                      {rec.concept}
-                    </span>
-                    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${priClass}`}>
-                      {rec.priority}
-                    </span>
-                  </div>
-                  <h3 className="mt-2.5 text-sm font-semibold text-white">{rec.action}</h3>
-                  <p className="mt-2 text-xs leading-relaxed text-slate-400">{rec.why_it_matters}</p>
-                  <div className="mt-auto pt-4">
-                    <div className="rounded-xl border border-white/[0.06] bg-black/30 p-3 text-[11px] text-cyan-100">
-                      <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-cyan-300">
-                        Practice:{' '}
-                      </span>
-                      {rec.practice_idea}
-                    </div>
-                  </div>
-                </div>
-              </Tilt3DCard>
+              <div key={o.id} className={correct ? 'correct' : chosen ? 'incorrect' : ''}>
+                {correct ? <Check /> : chosen ? <X /> : <span className="bullet" />}
+                <span>{o.text}</span>
+                <small>
+                  {chosen
+                    ? correct
+                      ? 'Your answer · Correct'
+                      : 'Your answer'
+                    : correct
+                      ? 'Correct'
+                      : ''}
+                </small>
+              </div>
             )
           })}
         </div>
-      </section>
-
-      {/* Question-by-question explanations */}
-      <section className="mt-8 glass-panel rounded-3xl p-6">
-        <h2 className="font-display text-lg font-bold text-white">Question-by-Question Review</h2>
-        <p className="mt-1 text-xs text-slate-400">
-          Inspect exact explanations, your responses, and rubric feedback
+      )}
+      {q.feedback && q.question_type === 'short_answer' && <p>{q.feedback}</p>}
+      {q.rubric_breakdown?.map((item, i) => (
+        <p key={i}>
+          <b>
+            {item.criterion} · {item.score}
+          </b>{' '}
+          {item.comment}
         </p>
+      ))}
+      {q.misconception && (
+        <p>
+          <b>Watch for</b> · {q.misconception}
+        </p>
+      )}
+      <p>{q.explanation}</p>
+    </div>
+  )
+}
 
-        <div className="mt-5 space-y-3">
-          {report.question_reviews.map((qr) => {
-            const open = Boolean(expandedQ[qr.question_id])
-            const statusColor = !qr.answered
-              ? 'border-white/10 bg-white/[0.04] text-slate-400'
-              : qr.score !== null && qr.score >= 80
-                ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
-                : qr.score !== null && qr.score >= 50
-                  ? 'border-amber-500/30 bg-amber-500/15 text-amber-300'
-                  : 'border-rose-500/30 bg-rose-500/15 text-rose-300'
+function PathReview({
+  questions,
+  review,
+}: {
+  questions: QuestionReviewItem[]
+  review: (i: number) => void
+}) {
+  const [chosen, setChosen] = useState(0)
+  if (questions.length < 2) return null
+  const item = questions[chosen]
+  const levels = { beginner: 76, intermediate: 47, advanced: 18 }
+  const x = (i: number) => (100 * (i + 0.5)) / questions.length
+  const points = questions.map((q, i) => x(i) + ',' + levels[q.difficulty]).join(' ')
+  return (
+    <div className="path-review">
+      <div className="plot-viewport">
+        <div className="plot-labels">
+          <span>Advanced</span>
+          <span>Intermediate</span>
+          <span>Beginner</span>
+        </div>
+        <div className="plot" style={{ minWidth: questions.length * 48 }}>
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" fill="none">
+            {Object.values(levels).map((y) => (
+              <line
+                key={y}
+                x1="0"
+                y1={y}
+                x2="100"
+                y2={y}
+                stroke="#c7d5ef"
+                strokeDasharray="5 5"
+                strokeWidth={1}
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
+            <polyline
+              points={points}
+              stroke="var(--blue)"
+              strokeLinejoin="round"
+              strokeWidth={2.5}
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
+          {questions.map((q, i) => (
+            <button
+              key={q.question_id}
+              aria-label={'Question ' + (i + 1) + ', ' + q.concept + ', ' + q.difficulty}
+              aria-pressed={chosen === i}
+              onClick={() => setChosen(i)}
+              style={{ top: levels[q.difficulty] + '%', left: x(i) + '%' }}
+            >
+              {i + 1}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="plot-detail between">
+        <div aria-live="polite">
+          <b>
+            {chosen + 1}. {item.concept}
+          </b>
+          <p>
+            {item.difficulty} · {item.answered ? item.score + '% on this question' : 'Skipped'}
+          </p>
+        </div>
+        <button className="plain" onClick={() => review(chosen)}>
+          View answer <ArrowRight />
+        </button>
+      </div>
+    </div>
+  )
+}
 
-            return (
-              <div
-                key={qr.question_id}
-                className="overflow-hidden rounded-2xl border border-white/[0.07] bg-white/[0.02]"
-              >
-                <button
-                  type="button"
-                  onClick={() =>
-                    setExpandedQ((prev) => ({
-                      ...prev,
-                      [qr.question_id]: !prev[qr.question_id],
-                    }))
-                  }
-                  className="flex w-full items-center justify-between gap-4 px-4 py-4 text-left hover:bg-white/[0.02] transition-colors"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span className="font-mono text-xs font-semibold text-slate-400">
-                      Q{qr.order_index + 1}
+function Report({ r }: { r: DiagnosticReport }) {
+  const local = isPractice(r.assessment_id)
+  const sample = r.assessment_id === 'practice-sample'
+  const [tab, setTab] = useState('Concepts')
+  const [chart, setChart] = useState('List')
+  const [filter, setFilter] = useState('All')
+  const metrics = r.concept_metrics.slice().sort((a, b) => (a.score ?? 101) - (b.score ?? 101))
+  const graded = metrics.filter((m) => m.score !== null)
+  const [selected, setSelected] = useState<string | null>(null)
+  const [expanded, setExpanded] = useState<number | null>(null)
+  const [printing, setPrinting] = useState(false)
+  const tabs = [
+    'Concepts',
+    'Practice plan',
+    'Answers',
+    ...(r.agent_trace.length ? ['Decision log'] : []),
+  ]
+  const retake =
+    '/configure/' +
+    r.mode +
+    '?target=' +
+    encodeURIComponent(r.target_label) +
+    (local ? (isAdaptive(r.assessment_id) ? '&local=1' : '&quick=1') : '')
+  const section = useRef<HTMLDivElement>(null)
+  function show(next: string, concept?: string) {
+    setSelected(concept ?? null)
+    setTab(next)
+    setChart('List')
+    requestAnimationFrame(() => {
+      section.current?.scrollIntoView({ block: 'start' })
+      if (concept) document.querySelector<HTMLButtonElement>('.metric[aria-expanded=true]')?.focus()
+    })
+  }
+  useEffect(() => {
+    const reset = () => setPrinting(false)
+    window.addEventListener('afterprint', reset)
+    return () => window.removeEventListener('afterprint', reset)
+  }, [])
+  const reviews = r.question_reviews
+    .map((q, i) => ({ q, i }))
+    .filter(
+      ({ q }) =>
+        printing ||
+        filter === 'All' ||
+        (filter === 'Missed' ? q.answered && !q.is_correct : !q.answered),
+    )
+  return (
+    <div className="wrap report section">
+      <div className="between tools">
+        <Back to={sample ? '/' : '/history'}>{sample ? 'Home' : 'My progress'}</Back>
+        <button
+          className="plain"
+          onClick={() => {
+            setPrinting(true)
+            setTimeout(() => window.print(), 80)
+          }}
+        >
+          <FileDown />
+          Print / Save PDF
+        </button>
+      </div>
+      <div className="report-head">
+        <div>
+          <h1>
+            {r.target_label} {sample ? 'sample report' : 'report'}
+          </h1>
+          <p>
+            {sample ? (
+              'Illustrative answers · Not saved to your progress'
+            ) : (
+              <>
+                {r.student_name && r.student_name + ' · '}
+                {modeOf(r.assessment_id, r.mode)} · {dateText(r.completed_at)}
+              </>
+            )}
+          </p>
+        </div>
+        <Link className="btn primary" to={sample ? '/configure/skill?target=Python' : retake}>
+          {sample ? (
+            <>
+              Try Python <ArrowRight />
+            </>
+          ) : (
+            <>
+              <RotateCw />
+              Retake
+            </>
+          )}
+        </Link>
+      </div>
+      <section className="outcome" style={{ '--summit': 'url(' + summit + ')' } as React.CSSProperties}>
+        <div className="score">
+          <strong>{r.answered_count ? r.overall_score + '%' : '—'}</strong>
+          <span>{r.answered_count ? 'Weighted score' : 'No score'}</span>
+          <span>
+            {r.answered_count} of {r.total_questions} answered
+          </span>
+        </div>
+        <div className="outlook">
+          <h2>{r.readiness_label}</h2>
+          <p>{r.executive_summary}</p>
+          <div className="outlook-actions">
+            <Retry items={r.question_reviews} />
+            {r.recommendations.length > 0 && (
+              <button className="plain" onClick={() => show('Practice plan')}>
+                See practice plan <ArrowRight />
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+      <details className="method" open={printing || undefined}>
+        <summary>
+          <Info />
+          How scoring works
+        </summary>
+        <p>{r.scoring_methodology}</p>
+      </details>
+      <div ref={section} className="report-body">
+        <div className="report-tabs" role="group" aria-label="Report sections">
+          {tabs.map((t) => (
+            <button
+              key={t}
+              aria-pressed={tab === t}
+              onClick={() => {
+                setSelected(null)
+                setTab(t)
+              }}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+        {(tab === 'Concepts' || printing) && (
+          <section className="breakdown">
+            <div className="between">
+              <h2>Concept breakdown</h2>
+              {graded.length >= 3 && (
+                <Segments
+                  label="Chart view"
+                  values={['List', 'Radar']}
+                  value={chart}
+                  onChange={setChart}
+                />
+              )}
+            </div>
+            <p className="caption">
+              Open a concept to review your answers. A single question gives an early signal.
+            </p>
+            {chart === 'Radar' && !printing && (
+              <>
+                <Radar data={graded} />
+                <p className="caption">Only tested concepts appear on the chart.</p>
+              </>
+            )}
+            {metrics.map((m, j) => {
+              const open = selected === m.concept && !printing
+              const items = r.question_reviews
+                .map((q, i) => ({ q, i }))
+                .filter(({ q }) => match(q.concept, m.concept))
+              const rec = r.recommendations.find((v) => match(v.concept, m.concept))
+              return (
+                <div className={'concept ' + m.mastery_level} key={j}>
+                  <button
+                    className="metric"
+                    aria-expanded={open}
+                    onClick={() => setSelected(open ? null : m.concept)}
+                  >
+                    <span>
+                      <b>{m.concept}</b>
+                      <small>
+                        {m.questions_tested === 0
+                          ? 'No answers'
+                          : m.questions_tested === 1
+                            ? '1 question · Early signal'
+                            : m.questions_tested + ' questions'}
+                      </small>
                     </span>
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-medium text-white">
-                        {qr.prompt}
-                      </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                        <span>{qr.concept}</span>
-                        <span>·</span>
-                        <span className="capitalize">{qr.difficulty}</span>
-                        <span>·</span>
-                        <span>{qr.question_type.replace('_', ' ')}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-2.5">
-                    <span className={`rounded-full border px-2.5 py-0.5 font-mono text-xs font-semibold ${statusColor}`}>
-                      {qr.answered && qr.score !== null ? `${Math.round(qr.score)}%` : 'Skipped'}
+                    <span className="bar">
+                      <i style={{ width: (m.score ?? 0) + '%' }} />
                     </span>
-                    {open ? (
-                      <ChevronUp className="h-4 w-4 text-slate-400" />
-                    ) : (
-                      <ChevronDown className="h-4 w-4 text-slate-400" />
-                    )}
-                  </div>
-                </button>
-
-                {open && (
-                  <div className="space-y-4 border-t border-white/[0.06] bg-black/20 px-5 py-4 text-xs">
-                    {qr.code_snippet && (
-                      <pre className="overflow-x-auto rounded-xl border border-white/[0.07] bg-[#04060B] p-3 font-mono text-cyan-100">
-                        <code>{qr.code_snippet}</code>
-                      </pre>
-                    )}
-
-                    {qr.question_type !== 'short_answer' ? (
-                      <div className="space-y-2">
-                        {qr.options.map((opt) => {
-                          const isCorrect = qr.correct_option_ids.includes(opt.id)
-                          const isSelected = qr.selected_option_ids.includes(opt.id)
-                          return (
-                            <div
-                              key={opt.id}
-                              className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 ${
-                                isCorrect
-                                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-100'
-                                  : isSelected
-                                    ? 'border-rose-500/35 bg-rose-500/10 text-rose-100'
-                                    : 'border-white/[0.05] text-slate-400'
-                              }`}
+                    <b>{m.score === null ? '—' : m.score + '%'}</b>
+                    <span className="rating">{bands[m.mastery_level]}</span>
+                    <ChevronDown />
+                  </button>
+                  {open && (
+                    <div className="detail">
+                      {!items.length && <p>{m.note}</p>}
+                      {items.map(({ q, i }) => (
+                        <Review key={q.question_id} q={q} number={i + 1} />
+                      ))}
+                      {rec && (
+                        <div className="exercise">
+                          <h3>
+                            <Target /> Try this next
+                          </h3>
+                          <p>{rec.practice_idea}</p>
+                          {!local && (
+                            <Link
+                              className="plain"
+                              to={
+                                '/configure/skill?target=' +
+                                encodeURIComponent((m.skill_name + ' · ' + m.concept).slice(0, 160))
+                              }
                             >
-                              <span>
-                                <strong className="font-mono mr-2">{opt.id}.</strong>
-                                {opt.text}
-                              </span>
-                              <span className="shrink-0 font-mono text-[10px] uppercase">
-                                {isCorrect && isSelected
-                                  ? 'Correct'
-                                  : isCorrect
-                                    ? 'Expected'
-                                    : isSelected
-                                      ? 'Your choice'
-                                      : ''}
-                              </span>
-                            </div>
-                          )
-                        })}
-                      </div>
-                    ) : (
-                      <div className="rounded-xl border border-white/[0.08] bg-black/30 p-3">
-                        <div className="text-[10px] font-mono uppercase tracking-[0.1em] text-slate-500">
-                          Your Response
-                        </div>
-                        <p className="mt-1 whitespace-pre-wrap text-slate-200">
-                          {qr.short_answer_text || 'No response submitted.'}
-                        </p>
-                      </div>
-                    )}
-
-                    {qr.rubric_breakdown && qr.rubric_breakdown.length > 0 && (
-                      <div className="space-y-1.5">
-                        <div className="text-[10px] font-mono uppercase tracking-[0.1em] text-indigo-300">
-                          Rubric Breakdown
-                        </div>
-                        {qr.rubric_breakdown.map((rb, idx) => (
-                          <div
-                            key={idx}
-                            className="flex items-start justify-between gap-3 rounded-lg bg-white/[0.03] px-3 py-2"
-                          >
-                            <div>
-                              <span className="font-medium text-slate-200">{rb.criterion}: </span>
-                              <span className="text-slate-400">{rb.comment}</span>
-                            </div>
-                            <span className="font-mono font-semibold text-cyan-300">
-                              {rb.score}%
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="rounded-xl border border-indigo-400/20 bg-indigo-500/[0.06] p-3.5 text-slate-200">
-                      <strong className="text-indigo-300">Explanation: </strong>
-                      {qr.explanation}
-                      {qr.feedback && qr.feedback !== qr.explanation && (
-                        <div className="mt-2 text-slate-300">
-                          <strong className="text-cyan-300">Evaluator note: </strong>
-                          {qr.feedback}
+                              Test this concept <ArrowRight />
+                            </Link>
+                          )}
                         </div>
                       )}
                     </div>
-                  </div>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      </section>
-
-      {/* Collapsible LangGraph Trace */}
-      <section className="mt-8 glass-panel rounded-2xl overflow-hidden">
-        <button
-          type="button"
-          onClick={() => setShowTrace((v) => !v)}
-          className="flex w-full items-center justify-between px-6 py-4 text-left hover:bg-white/[0.02]"
-        >
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-200">
-            <GitBranch className="h-4 w-4 text-cyan-300" />
-            LangGraph Agent Execution Trace
-            <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-slate-400">
-              {report.agent_trace.length} events
-            </span>
-          </div>
-          {showTrace ? (
-            <ChevronUp className="h-4 w-4 text-slate-400" />
-          ) : (
-            <ChevronDown className="h-4 w-4 text-slate-400" />
-          )}
-        </button>
-
-        {showTrace && (
-          <div className="border-t border-white/[0.06] px-6 py-4 space-y-2">
-            {report.agent_trace.map((ev, i) => (
-              <div
-                key={i}
-                className="flex flex-col gap-1 rounded-xl border border-white/[0.05] bg-black/25 px-3.5 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="flex items-center gap-2.5">
-                  <span className="rounded bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] text-indigo-300">
-                    {ev.node}
-                  </span>
-                  <span className="font-semibold text-slate-200">{ev.step}</span>
+                  )}
                 </div>
-                <span className="text-slate-400 sm:text-right">{ev.detail}</span>
+              )
+            })}
+          </section>
+        )}
+        {(tab === 'Practice plan' || printing) && (
+          <section>
+            <h2>What to practice next</h2>
+            {!r.recommendations.length && (
+              <p className="caption">Complete more questions to get a practice recommendation.</p>
+            )}
+            {r.recommendations.map((rec, i) => (
+              <article className="task" key={i}>
+                <div className="task-index">{i + 1}</div>
+                <div>
+                  <div className="meta">
+                    {rec.concept} · {rec.priority} priority
+                  </div>
+                  <h3>{rec.action}</h3>
+                  <p>{rec.why_it_matters}</p>
+                  <div className="exercise">
+                    <b>Practice exercise</b>
+                    <p>{rec.practice_idea}</p>
+                  </div>
+                  {r.concept_metrics.some((m) => m.concept === rec.concept) && (
+                    <button className="plain" onClick={() => show('Concepts', rec.concept)}>
+                      Review evidence <ChevronRight />
+                    </button>
+                  )}
+                </div>
+              </article>
+            ))}
+            {!!r.misconceptions.length && (
+              <div className="extra">
+                <h2>Misconceptions to check</h2>
+                {r.misconceptions.map((m, i) => (
+                  <article key={i}>
+                    <h3>{m.misconception}</h3>
+                    <p>{m.evidence}</p>
+                    <p>
+                      <b>Correction</b> · {m.correction}
+                    </p>
+                  </article>
+                ))}
+              </div>
+            )}
+            {!local && !!r.knowledge_gaps.length && (
+              <details open={printing || undefined}>
+                <summary>Other findings</summary>
+                <ul>
+                  {r.knowledge_gaps.map((g, i) => (
+                    <li key={i}>{g}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </section>
+        )}
+        {(tab === 'Answers' || printing) && (
+          <section>
+            <div className="between">
+              <h2>Answer review</h2>
+              <Segments
+                label="Filter answers"
+                values={['All', 'Missed', 'Skipped']}
+                value={filter}
+                onChange={setFilter}
+              />
+            </div>
+            {reviews.length === 0 && <p className="caption">No questions match this filter.</p>}
+            {reviews.map(({ q, i }) => (
+              <div className="answer-row" key={q.question_id}>
+                <button
+                  className="between"
+                  aria-expanded={expanded === i}
+                  onClick={() => setExpanded(expanded === i ? null : i)}
+                >
+                  {q.is_correct ? (
+                    <CircleCheck className="good" />
+                  ) : q.answered ? (
+                    <X className="bad" />
+                  ) : (
+                    <Flag />
+                  )}
+                  <b>
+                    {i + 1}. {q.concept}
+                  </b>
+                  <span>{q.answered ? q.score + '%' : 'Skipped'}</span>
+                  <ChevronDown />
+                </button>
+                {(printing || expanded === i) && <Review q={q} number={i + 1} />}
               </div>
             ))}
-          </div>
+          </section>
         )}
-      </section>
+        {tab === 'Decision log' && (
+          <section>
+            <h2>
+              <Route /> How the path changed
+            </h2>
+            <p className="caption">
+              {local
+                ? 'Rule-based choices made on this device.'
+                : 'Recorded steps from the LangGraph workflow.'}{' '}
+              Each entry reflects the decision at that point in the assessment.
+            </p>
+            <PathReview
+              questions={r.question_reviews}
+              review={(i) => {
+                setFilter('All')
+                setExpanded(i)
+                setTab('Answers')
+                requestAnimationFrame(() => {
+                  const row = document.querySelector<HTMLButtonElement>(
+                    '.answer-row button[aria-expanded=true]',
+                  )
+                  row?.focus({ preventScroll: true })
+                  row?.scrollIntoView({ block: 'start' })
+                })
+              }}
+            />
+            <ol className="log">
+              {r.agent_trace.map((v, i) => (
+                <li key={i}>
+                  <h3>{local ? v.step : v.node.replace(/_/g, ' ')}</h3>
+                  <p>{v.detail}</p>
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
+      </div>
+      <div className="between report-end">
+        <Link className="plain" to="/history">
+          My progress <ChevronRight />
+        </Link>
+        <Link className="btn secondary" to="/select">
+          New assessment <ArrowRight />
+        </Link>
+      </div>
     </div>
   )
 }

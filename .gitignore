@@ -29,3 +29,8 @@ dist-ssr/
 .idea/
 .DS_Store
 Thumbs.db
+
+frontend/portable/
+frontend/.tests-build/
+.pytest_cache/
+

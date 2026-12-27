@@ -1,405 +1,483 @@
-import React, { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { motion } from 'framer-motion'
-import {
-  AlertCircle,
-  ArrowRight,
-  ArrowUpRight,
-  BarChart3,
-  Loader2,
-  RotateCcw,
-  Sparkles,
-  Trash2,
-  TrendingUp,
-} from 'lucide-react'
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts'
-import { api, ApiError } from '../lib/api'
-import { Tilt3DCard } from '../components/Tilt3DCard'
-import { NeuralCore3D } from '../components/NeuralCore3D'
-import type { HistoryOverview } from '../lib/types'
+import { ArrowRight, ArrowUpRight, ChevronDown, Flag, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { Alert, Back, dateText, Dialog, Loader, message, modeOf, modes } from '../components/Common'
+import { api, standalone } from '../lib/api'
+import { isAdaptive, isPractice, practice } from '../lib/practice'
+import type { ComparisonPair, HistoryItem, HistoryOverview } from '../lib/types'
+import './history.css'
 
-export const HistoryPage: React.FC = () => {
-  const [data, setData] = useState<HistoryOverview | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+const date = (item: HistoryItem) => item.completed_at || item.created_at
+const scored = (item: HistoryItem) =>
+  item.status === 'completed' && item.overall_score !== null && item.coverage_ratio !== 0
+const percent = (v: number | null) => (v === null ? '—' : Math.round(v * 10) / 10 + '%')
+const difference = (n: number) =>
+  n === 0 ? 'No change' : (n > 0 ? '+' : '−') + Math.abs(n) + (Math.abs(n) === 1 ? ' point' : ' points')
+const group = (item: HistoryItem) => item.target_label + ' · ' + modeOf(item.id, item.mode)
+function retake(item: HistoryItem) {
+  if (item.mode === 'resume') return '/configure/resume'
+  const engine = isAdaptive(item.id) ? 'local=1&' : isPractice(item.id) ? 'quick=1&' : ''
+  return '/configure/' + item.mode + '?' + engine + 'target=' + encodeURIComponent(item.target_label)
+}
 
-  const loadHistory = () => {
-    setLoading(true)
-    setError(null)
-    api
-      .getHistory()
-      .then((res) => setData(res))
-      .catch((err) => {
-        setError(err instanceof ApiError ? err.message : 'Unable to load assessment history.')
-      })
-      .finally(() => setLoading(false))
-  }
+function Trend({ items }: { items: HistoryItem[] }) {
+  const shown = items.slice(0, 6).reverse()
+  const [hover, setHover] = useState<string>()
+  const active = shown.find((item) => item.id === hover) || shown[shown.length - 1]
+  const x = (i: number) => (100 * (i + 0.5)) / shown.length
+  const points = shown.map((item, i) => x(i) + ',' + (100 - item.overall_score!)).join(' ')
+  return (
+    <figure className="history-trend">
+      <figcaption>
+        <strong>Recent scores</strong>
+        <span>Last {shown.length} · oldest first</span>
+      </figcaption>
+      <div className="history-graph">
+        {[100, 50, 0].map((value) => (
+          <span key={value} style={{ top: 100 - value + '%' }}>
+            <span>{value}%</span>
+          </span>
+        ))}
+        <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none">
+          <polygon
+            fill="var(--blue)"
+            opacity=".06"
+            points={points + ' ' + x(shown.length - 1) + ',100 ' + x(0) + ',100'}
+          />
+          <polyline
+            fill="none"
+            stroke="var(--blue)"
+            strokeWidth="2.5"
+            vectorEffect="non-scaling-stroke"
+            points={points}
+          />
+        </svg>
+        {shown.map((item, i) => (
+          <Link
+            key={item.id}
+            to={'/results/' + item.id}
+            aria-label={
+              'Open ' +
+              group(item) +
+              ' report, ' +
+              percent(item.overall_score) +
+              ', ' +
+              dateText(date(item))
+            }
+            onFocus={() => setHover(item.id)}
+            onBlur={() => setHover(undefined)}
+            onPointerEnter={() => setHover(item.id)}
+            onPointerLeave={() => setHover(undefined)}
+            className={active.id === item.id ? 'highlight' : ''}
+            style={{ left: x(i) + '%', top: 100 - item.overall_score! + '%' }}
+          >
+            <b>{Math.round(item.overall_score!)}%</b>
+          </Link>
+        ))}
+      </div>
+      <p>
+        <span title={active.target_label}>{active.target_label}</span> · {percent(active.overall_score)}{' '}
+        · {dateText(date(active))}
+      </p>
+    </figure>
+  )
+}
+
+function Comparison({ pair, item }: { pair: ComparisonPair; item: HistoryItem }) {
+  const improved = pair.concept_deltas.filter((d) => d.status === 'improved').length
+  return (
+    <details className="history-pair">
+      <summary>
+        <span>
+          <strong>{group(item)}</strong>
+          <small>
+            {percent(pair.previous_score)} → {percent(pair.latest_score)}
+            {improved
+              ? ' · ' + improved + (improved === 1 ? ' concept' : ' concepts') + ' improved'
+              : ''}
+          </small>
+        </span>
+        <b className={pair.score_delta > 0 ? 'gain' : pair.score_delta < 0 ? 'loss' : ''}>
+          {difference(pair.score_delta)}
+        </b>
+        <ChevronDown />
+      </summary>
+      <div className="history-deltas">
+        <span>Concept</span>
+        <Link to={'/results/' + pair.previous_id} title={dateText(pair.previous_date)}>
+          Previous <ArrowUpRight />
+        </Link>
+        <Link to={'/results/' + pair.latest_id} title={dateText(pair.latest_date)}>
+          Latest <ArrowUpRight />
+        </Link>
+        {pair.concept_deltas.map((d) => (
+          <div key={d.concept}>
+            <span>{d.concept}</span>
+            <span>{percent(d.previous_score)}</span>
+            <strong
+              className={d.status === 'improved' ? 'gain' : d.status === 'declined' ? 'loss' : ''}
+            >
+              {percent(d.latest_score)}
+            </strong>
+          </div>
+        ))}
+      </div>
+      {pair.concept_deltas.some((d) => d.delta === null) && (
+        <p>A dash means the concept was untested in that attempt.</p>
+      )}
+    </details>
+  )
+}
+
+function Sessions({ items, remove }: { items: HistoryItem[]; remove: (item: HistoryItem) => void }) {
+  const [view, setView] = useState('All')
+  const ongoing = items.filter((i) => i.status !== 'completed').length
+  const filters = ongoing && ongoing < items.length ? ['All', 'In progress', 'Completed'] : []
+  const selected = filters.includes(view) ? view : 'All'
+  const shown = items.filter(
+    (i) => selected === 'All' || (i.status === 'completed') === (selected === 'Completed'),
+  )
+  return (
+    <section className="history-list">
+      <div className="between">
+        <h2 tabIndex={-1} id="history-attempts">
+          Assessments <span>({shown.length})</span>
+        </h2>
+        {!!filters.length && (
+          <div className="segments" role="group" aria-label="Filter by completion">
+            {filters.map((v) => (
+              <button key={v} type="button" aria-pressed={selected === v} onClick={() => setView(v)}>
+                {v}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <ul>
+        {shown.map((item) => {
+          const done = item.status === 'completed'
+          const link = (done ? '/results/' : '/assessment/') + item.id
+          return (
+            <li key={item.id}>
+              <div className="history-subject">
+                <h3>
+                  <Link to={link}>{item.target_label}</Link>
+                </h3>
+                <p>
+                  {modeOf(item.id, item.mode)} · {item.total_questions} questions
+                </p>
+              </div>
+              <time dateTime={date(item)}>{dateText(date(item))}</time>
+              <strong className={done ? '' : 'pending'}>
+                {!done ? 'In progress' : scored(item) ? percent(item.overall_score) : 'No score'}
+              </strong>
+              <div className="history-links">
+                {done && (
+                  <Link className="plain" to={retake(item)} aria-label={'Retake ' + item.target_label}>
+                    <RotateCcw />
+                    Retake
+                  </Link>
+                )}
+                <Link className={done ? 'btn secondary' : 'btn primary'} to={link}>
+                  {done ? 'View report' : 'Resume'} <ArrowRight />
+                </Link>
+                <button
+                  className="square"
+                  type="button"
+                  onClick={() => remove(item)}
+                  aria-label={'Delete ' + item.target_label + ' from ' + dateText(date(item))}
+                  title="Delete assessment"
+                >
+                  <Trash2 />
+                </button>
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
+export function HistoryPage() {
+  const [local, setLocal] = useState<HistoryOverview>()
+  const [remote, setRemote] = useState<HistoryOverview>()
+  const [localError, setLocalError] = useState('')
+  const [remoteError, setRemoteError] = useState(false)
+  const [retry, setRetry] = useState(0)
+  const [filter, setFilter] = useState('')
+  const [deleting, setDeleting] = useState<HistoryItem>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const focusAfterDelete = useRef(false)
 
   useEffect(() => {
-    loadHistory()
-  }, [])
+    let mounted = true
+    setLocalError('')
+    setRemoteError(false)
+    practice
+      .getHistory()
+      .then((h) => {
+        if (mounted) setLocal(h)
+      })
+      .catch((e) => {
+        if (mounted) setLocalError(message(e))
+      })
+    if (!standalone)
+      api
+        .getHistory()
+        .then((h) => {
+          if (mounted) setRemote(h)
+        })
+        .catch(() => {
+          if (mounted) setRemoteError(true)
+        })
+    return () => {
+      mounted = false
+    }
+  }, [retry])
 
-  const handleDelete = async (id: string) => {
+  const remove = async () => {
+    if (!deleting || busy) return
+    setBusy(true)
+    setError('')
+    const { id, target_label } = deleting
     try {
-      await api.deleteAssessment(id)
-      loadHistory()
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not delete assessment.')
+      const source = isPractice(id) ? practice : api
+      await source.deleteAssessment(id)
+      const update = isPractice(id) ? setLocal : setRemote
+      try {
+        update(await source.getHistory())
+      } catch {
+        update(
+          (data) =>
+            data && {
+              ...data,
+              items: data.items.filter((i) => i.id !== id),
+              comparison_pairs: [],
+              repeated_weaknesses: [],
+            },
+        )
+        if (isPractice(id)) setLocalError('Couldn’t refresh local history.')
+        else setRemoteError(true)
+      }
+      setDeleting(undefined)
+      setNotice(target_label + ' assessment deleted.')
+      focusAfterDelete.current = true
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      setBusy(false)
     }
   }
+  useEffect(() => {
+    if (!deleting && focusAfterDelete.current) {
+      focusAfterDelete.current = false
+      const el = document.getElementById('history-attempts') || document.getElementById('history-title')
+      el?.focus({ preventScroll: true })
+    }
+  }, [deleting])
 
-  if (loading) {
-    return (
-      <div className="flex min-h-[70vh] flex-col items-center justify-center p-6 text-center">
-        <Loader2 className="h-8 w-8 animate-spin text-indigo-400" />
-        <p className="mt-4 text-sm text-slate-400">Loading your assessment history...</p>
+  const sources = [local, remote].filter((v): v is HistoryOverview => !!v)
+  const all = sources
+    .flatMap((data) => data.items)
+    .sort((a, b) => Date.parse(date(b)) - Date.parse(date(a)))
+  const groups = [...new Set(all.map(group))]
+  const selection = groups.includes(filter) ? filter : ''
+  const items = all.filter((i) => !selection || group(i) === selection)
+  const scores = items.filter(scored)
+  const completed = items.filter((i) => i.status === 'completed').length
+  const avg = scores.length
+    ? scores.reduce((sum, i) => sum + i.overall_score!, 0) / scores.length
+    : null
+  const byId = new Map(items.map((i) => [i.id, i]))
+  const pairs = sources
+    .flatMap((data) => data.comparison_pairs)
+    .filter((p) => byId.has(p.latest_id) && byId.has(p.previous_id))
+    .sort((a, b) => Date.parse(b.latest_date) - Date.parse(a.latest_date))
+  const repeated = selection
+    ? pairs.flatMap((p) =>
+        p.concept_deltas.filter((d) => d.status === 'repeated_weakness').map((d) => d.concept),
+      )
+    : sources.flatMap((data) => data.repeated_weaknesses)
+  const waiting = (!local && !localError) || (!standalone && !remote && !remoteError)
+  const latest = scores[0]
+  const unavailable = !!localError && (standalone || remoteError)
+
+  return (
+    <div className="wrap section history">
+      <Back to="/">Home</Back>
+      <div className="between history-title">
+        <h1 tabIndex={-1} id="history-title">
+          My progress
+        </h1>
+        {!!all.length && (
+          <Link className="btn primary" to="/select">
+            <Plus />
+            New assessment
+          </Link>
+        )}
       </div>
-    )
-  }
-
-  if (error) {
-    return (
-      <div className="mx-auto max-w-2xl px-4 py-16">
-        <div className="glass-panel rounded-3xl p-8 text-center">
-          <AlertCircle className="mx-auto h-8 w-8 text-rose-400" />
-          <h1 className="mt-4 font-display text-xl font-bold text-white">Could not load history</h1>
-          <p className="mt-2 text-sm text-slate-400">{error}</p>
-          <button
-            type="button"
-            onClick={loadHistory}
-            className="btn-secondary mt-6 rounded-full px-5 py-2.5 text-sm font-medium text-white"
-          >
+      {(localError || remoteError) && (
+        <div className="history-connection" role="status">
+          <p>
+            {localError}{' '}
+            {remoteError && 'Connected history is unavailable. Local checks still appear here.'}
+          </p>
+          <button className="plain" onClick={() => setRetry((r) => r + 1)}>
             Retry
           </button>
         </div>
+      )}
+      <div role="status" className="history-notice">
+        {notice}
       </div>
-    )
-  }
-
-  const items = data?.items || []
-  const trendData = [...items]
-    .filter((i) => i.status === 'completed' && i.overall_score !== null)
-    .reverse()
-    .map((i, idx) => ({
-      run: `#${idx + 1} ${i.target_label.slice(0, 12)}`,
-      score: i.overall_score ?? 0,
-    }))
-
-  return (
-    <div className="mx-auto max-w-7xl px-4 pb-20 pt-10 sm:px-6 lg:px-8 lg:pt-12">
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-        <div>
-          <p className="font-mono text-xs uppercase tracking-[0.14em] text-cyan-300">
-            Progress Tracking
+      {waiting && !all.length ? (
+        <Loader text="Loading your progress…" />
+      ) : !all.length ? (
+        <div className="empty history-empty">
+          <img src={modes.resume.art} alt="" />
+          <h2>
+            {unavailable
+              ? 'History is unavailable'
+              : remoteError
+                ? 'No local checks yet'
+                : 'No assessments yet'}
+          </h2>
+          <p>
+            {unavailable
+              ? 'Allow browser storage, then retry to load your assessments.'
+              : 'Start a skill check to see your results here. Come back to finish a session or compare your scores over time.'}
           </p>
-          <h1 className="mt-1.5 font-display text-3xl font-extrabold tracking-[-0.03em] text-white sm:text-4xl">
-            Assessment History
-          </h1>
-          <p className="mt-2 text-sm text-slate-400">
-            Compare attempts over time, track concepts you&apos;ve strengthened, and eliminate repeated gaps.
-          </p>
-        </div>
-
-        <Link
-          to="/select"
-          className="btn-primary inline-flex items-center gap-2 self-start rounded-full px-5 py-2.5 text-sm font-semibold text-white"
-        >
-          <Sparkles className="h-4 w-4" />
-          New Assessment
-        </Link>
-      </div>
-
-      {items.length === 0 ? (
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="mt-10"
-        >
-          <Tilt3DCard maxTilt={5} glowColor="rgba(99, 102, 241, 0.22)" className="rounded-3xl">
-            <div className="glass-panel holo-border relative overflow-hidden rounded-3xl px-6 py-12 text-center sm:p-14">
-              {/* Interactive 3D orbital mission-control sphere */}
-              <div className="relative mx-auto mb-3 flex h-44 w-44 items-center justify-center">
-                <div className="animate-orbit-spin pointer-events-none absolute inset-2 rounded-full border border-indigo-400/20" />
-                <div className="animate-orbit-spin-reverse pointer-events-none absolute inset-5 rounded-full border border-cyan-400/20" />
-                <NeuralCore3D size={168} accent="brand" speed={1.05} showRings />
-              </div>
-
-              <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-indigo-400/25 bg-indigo-500/10 px-3 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-indigo-200">
-                <BarChart3 className="h-3 w-3 text-cyan-300" />
-                Telemetry Standby
-              </div>
-
-              <h2 className="mt-2 font-display text-2xl font-bold text-white">No assessments yet</h2>
-              <p className="mx-auto mt-2 max-w-md text-sm text-slate-400">
-                Complete your first skill, career, or resume assessment to unlock concept-level trend comparisons and progress trajectories.
-              </p>
-              <Link
-                to="/select"
-                className="btn-primary mt-7 inline-flex items-center gap-2 rounded-full px-6 py-3 text-sm font-semibold text-white"
-              >
-                Start Your First Assessment
-                <ArrowRight className="h-4 w-4" />
+          <div className="actions">
+            {!unavailable && (
+              <Link className="btn primary" to="/select">
+                Start assessment <ArrowRight />
               </Link>
-            </div>
-          </Tilt3DCard>
-        </motion.div>
+            )}
+            <Link className="btn secondary" to="/results/practice-sample">
+              Sample report <ArrowUpRight />
+            </Link>
+          </div>
+        </div>
       ) : (
         <>
-          {/* Summary KPIs */}
-          <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Tilt3DCard maxTilt={6} glowColor="rgba(99, 102, 241, 0.2)" lift={3} className="rounded-2xl">
-              <div className="glass-panel holo-border rounded-2xl p-5">
-                <div className="text-xs text-slate-400">Completed Assessments</div>
-                <div className="mt-2 font-mono text-2xl font-bold text-white">
-                  {data?.total_completed ?? 0}
-                </div>
-              </div>
-            </Tilt3DCard>
-            <Tilt3DCard maxTilt={6} glowColor="rgba(34, 211, 238, 0.2)" lift={3} className="rounded-2xl">
-              <div className="glass-panel holo-border rounded-2xl p-5">
-                <div className="text-xs text-slate-400">Average Score</div>
-                <div className="mt-2 font-mono text-2xl font-bold text-cyan-300">
-                  {data?.average_score !== null && data?.average_score !== undefined
-                    ? `${Math.round(data.average_score)}%`
-                    : '—'}
-                </div>
-              </div>
-            </Tilt3DCard>
-            <Tilt3DCard maxTilt={6} glowColor="rgba(16, 185, 129, 0.22)" lift={3} className="rounded-2xl">
-              <div className="glass-panel holo-border rounded-2xl p-5">
-                <div className="text-xs text-slate-400">Concepts Improved</div>
-                <div className="mt-2 font-mono text-2xl font-bold text-emerald-400">
-                  {data?.concepts_improved.length ?? 0}
-                </div>
-              </div>
-            </Tilt3DCard>
-            <Tilt3DCard maxTilt={6} glowColor="rgba(244, 63, 94, 0.22)" lift={3} className="rounded-2xl">
-              <div className="glass-panel holo-border rounded-2xl p-5">
-                <div className="text-xs text-slate-400">Repeated Weaknesses</div>
-                <div className="mt-2 font-mono text-2xl font-bold text-rose-400">
-                  {data?.repeated_weaknesses.length ?? 0}
-                </div>
-              </div>
-            </Tilt3DCard>
-          </div>
-
-          {/* Trend Chart */}
-          {trendData.length >= 2 && (
-            <div className="glass-panel mt-6 rounded-3xl p-6">
-              <div className="flex items-center gap-2">
-                <TrendingUp className="h-4 w-4 text-cyan-300" />
-                <h2 className="font-display text-lg font-bold text-white">Score Progression</h2>
-              </div>
-              <div className="mt-5 h-60 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={trendData}>
-                    <defs>
-                      <linearGradient id="scoreFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#6366f1" stopOpacity={0.45} />
-                        <stop offset="95%" stopColor="#22d3ee" stopOpacity={0.02} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />
-                    <XAxis dataKey="run" stroke="#64748b" fontSize={11} />
-                    <YAxis domain={[0, 100]} stroke="#64748b" fontSize={11} tickFormatter={(v) => `${v}%`} />
-                    <Tooltip
-                      contentStyle={{
-                        background: '#0b101e',
-                        border: '1px solid rgba(255,255,255,0.12)',
-                        borderRadius: '12px',
-                        fontSize: '12px',
-                      }}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="score"
-                      stroke="#22d3ee"
-                      strokeWidth={2.5}
-                      fillOpacity={1}
-                      fill="url(#scoreFill)"
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-          )}
-
-          {/* Side-by-side Comparisons */}
-          {data && data.comparison_pairs.length > 0 && (
-            <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
-              {data.comparison_pairs.map((pair) => (
-                <Tilt3DCard
-                  key={pair.latest_id}
-                  maxTilt={5}
-                  glowColor={pair.score_delta >= 0 ? 'rgba(16, 185, 129, 0.2)' : 'rgba(244, 63, 94, 0.2)'}
-                  lift={3}
-                  className="rounded-2xl"
-                >
-                <div className="glass-panel holo-border rounded-2xl p-5">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-display text-base font-bold text-white">
-                      {pair.target_label} Comparison
-                    </h3>
-                    <span
-                      className={`rounded-full border px-2.5 py-0.5 font-mono text-xs font-semibold ${
-                        pair.score_delta >= 0
-                          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                          : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
-                      }`}
-                    >
-                      {pair.score_delta >= 0 ? '+' : ''}
-                      {pair.score_delta}%
-                    </span>
-                  </div>
-                  <div className="mt-3 flex items-center gap-3 text-xs text-slate-400">
-                    <span>
-                      Prev:{' '}
-                      <strong className="font-mono text-slate-200">
-                        {Math.round(pair.previous_score ?? 0)}%
-                      </strong>
-                    </span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                    <span>
-                      Latest:{' '}
-                      <strong className="font-mono text-cyan-300">
-                        {Math.round(pair.latest_score ?? 0)}%
-                      </strong>
-                    </span>
-                  </div>
-                  <div className="mt-4 space-y-1.5">
-                    {pair.concept_deltas.slice(0, 5).map((cd) => (
-                      <div
-                        key={cd.concept}
-                        className="flex items-center justify-between rounded-lg bg-white/[0.025] px-3 py-1.5 text-xs"
-                      >
-                        <span className="truncate text-slate-200">{cd.concept}</span>
-                        <span
-                          className={`font-mono font-medium ${
-                            cd.status === 'improved'
-                              ? 'text-emerald-400'
-                              : cd.status === 'declined' || cd.status === 'repeated_weakness'
-                                ? 'text-rose-400'
-                                : 'text-slate-400'
-                          }`}
-                        >
-                          {cd.delta !== null
-                            ? `${cd.delta >= 0 ? '+' : ''}${cd.delta}%`
-                            : 'new'}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-                </Tilt3DCard>
-              ))}
-            </div>
-          )}
-
-          {/* Repeated weaknesses chips */}
-          {data && data.repeated_weaknesses.length > 0 && (
-            <div className="mt-6 rounded-2xl border border-rose-500/20 bg-rose-500/[0.05] p-5">
-              <div className="text-xs font-semibold uppercase tracking-[0.1em] text-rose-300">
-                Repeated Weaknesses Across Attempts
-              </div>
-              <div className="mt-2.5 flex flex-wrap gap-2">
-                {data.repeated_weaknesses.map((w) => (
-                  <span
-                    key={w}
-                    className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1 text-xs font-medium text-rose-200"
-                  >
-                    {w}
-                  </span>
+          <div className="between history-filter">
+            <p aria-live="polite">
+              <strong>{completed}</strong> completed · <strong>{items.length - completed}</strong> in
+              progress
+              {avg !== null && (
+                <>
+                  {' '}
+                  · <strong>{percent(avg)}</strong> average score
+                </>
+              )}
+              {waiting && ' · Loading…'}
+            </p>
+            {groups.length > 1 && (
+              <select
+                aria-label="Filter by topic and assessment type"
+                value={selection}
+                onChange={(e) => setFilter(e.target.value)}
+              >
+                <option value="">All topics and types</option>
+                {groups.map((g) => (
+                  <option key={g} value={g}>
+                    {g}
+                  </option>
                 ))}
-              </div>
+              </select>
+            )}
+          </div>
+          {latest && (
+            <div className="history-overview">
+              <section>
+                <h2>{latest.target_label}</h2>
+                <p>
+                  Latest score <strong>{percent(latest.overall_score)}</strong> ·{' '}
+                  {modeOf(latest.id, latest.mode)}
+                </p>
+                <p>
+                  {latest.weakest_concepts.length
+                    ? 'Practice ' + latest.weakest_concepts.slice(0, 2).join(' and ') + ' next.'
+                    : latest.strongest_concepts.length
+                      ? 'You did well on ' + latest.strongest_concepts.slice(0, 2).join(' and ') + '.'
+                      : 'Review your answers to see what to practice next.'}
+                </p>
+                <Link className="plain" to={'/results/' + latest.id}>
+                  Open latest report <ArrowRight />
+                </Link>
+              </section>
+              {scores.length >= 2 ? (
+                <Trend items={scores} />
+              ) : (
+                <div className="history-next">
+                  <img src={modes.resume.art} alt="" />
+                  <div>
+                    <h3>Compare your next attempt</h3>
+                    <p>Try the same topic again to see how your concept scores change.</p>
+                    <Link className="plain" to={retake(latest)}>
+                      Retake {latest.target_label} <ArrowRight />
+                    </Link>
+                  </div>
+                </div>
+              )}
             </div>
           )}
-
-          {/* Sessions Table */}
-          <div className="glass-panel mt-6 overflow-hidden rounded-3xl">
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[720px] text-left text-xs">
-                <thead>
-                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-[11px] uppercase tracking-[0.08em] text-slate-400">
-                    <th className="py-3.5 pl-6 pr-4 font-medium">Assessment</th>
-                    <th className="py-3.5 px-4 font-medium">Mode</th>
-                    <th className="py-3.5 px-4 font-medium">Score</th>
-                    <th className="py-3.5 px-4 font-medium">Date</th>
-                    <th className="py-3.5 pl-4 pr-6 text-right font-medium">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/[0.05]">
-                  {items.map((item) => (
-                    <tr key={item.id} className="hover:bg-white/[0.02] transition-colors">
-                      <td className="py-4 pl-6 pr-4">
-                        <div className="font-semibold text-white">{item.target_label}</div>
-                        <div className="mt-0.5 text-[11px] text-slate-500">
-                          {item.total_questions} questions · {item.initial_difficulty}
-                        </div>
-                      </td>
-                      <td className="py-4 px-4">
-                        <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] uppercase text-slate-300">
-                          {item.mode}
-                        </span>
-                      </td>
-                      <td className="py-4 px-4">
-                        {item.status === 'completed' && item.overall_score !== null ? (
-                          <span className="font-mono text-sm font-bold text-white">
-                            {Math.round(item.overall_score)}%
-                          </span>
-                        ) : (
-                          <span className="rounded-full border border-amber-500/25 bg-amber-500/10 px-2.5 py-0.5 font-mono text-[10px] text-amber-300">
-                            In Progress
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-4 px-4 font-mono text-slate-400">
-                        {new Date(item.completed_at || item.created_at).toLocaleDateString()}
-                      </td>
-                      <td className="py-4 pl-4 pr-6">
-                        <div className="flex items-center justify-end gap-2">
-                          <Link
-                            to={
-                              item.status === 'completed'
-                                ? `/results/${item.id}`
-                                : `/assessment/${item.id}`
-                            }
-                            className="btn-secondary inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium text-white"
-                          >
-                            {item.status === 'completed' ? 'Report' : 'Resume'}
-                            <ArrowUpRight className="h-3.5 w-3.5" />
-                          </Link>
-                          <Link
-                            to={`/configure/${item.mode}?target=${encodeURIComponent(item.target_label)}`}
-                            className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] px-2.5 py-1.5 text-xs text-slate-300 hover:border-indigo-400/40 hover:text-white transition-colors"
-                            title="Retake assessment"
-                          >
-                            <RotateCcw className="h-3.5 w-3.5" />
-                          </Link>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(item.id)}
-                            className="rounded-lg border border-white/[0.08] p-1.5 text-slate-500 hover:border-rose-500/40 hover:text-rose-400 transition-colors"
-                            title="Delete record"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          {!!repeated.length && (
+            <div className="history-repeat">
+              <Flag />
+              <p>
+                <strong>Worth revisiting</strong> · You scored below 50% more than once on{' '}
+                {[...new Set(repeated)].join(', ')}.
+              </p>
             </div>
-          </div>
+          )}
+          {!!pairs.length && (
+            <section className="history-comparisons">
+              <h2>Last two attempts</h2>
+              {pairs.map((pair) => (
+                <Comparison pair={pair} item={byId.get(pair.latest_id)!} key={pair.latest_id} />
+              ))}
+            </section>
+          )}
+          <Sessions
+            items={items}
+            remove={(item) => {
+              setDeleting(item)
+              setNotice('')
+              setError('')
+            }}
+          />
+          <p className="history-foot">
+            {standalone
+              ? 'Checks are saved in this browser. Clearing site data removes them.'
+              : 'Local checks stay in this browser. Connected assessments are saved on the server.'}
+          </p>
         </>
+      )}
+      {deleting && (
+        <Dialog
+          title="Delete this assessment?"
+          onClose={() => {
+            if (!busy) setDeleting(undefined)
+          }}
+        >
+          <p>
+            This permanently removes the {deleting.target_label} assessment from{' '}
+            {dateText(date(deleting))}, including your answers and any report.
+          </p>
+          {error && <Alert>{error}</Alert>}
+          <div className="actions">
+            <button className="btn secondary" disabled={busy} onClick={() => setDeleting(undefined)}>
+              Cancel
+            </button>
+            <button className="btn history-delete" disabled={busy} onClick={remove}>
+              {busy ? 'Deleting…' : 'Delete assessment'}
+            </button>
+          </div>
+        </Dialog>
       )}
     </div>
   )
